@@ -17,6 +17,17 @@
   2.50.4, beartype 0.23.1, openapi-pydantic 0.6.0). fastmcp 4.1 adds certifi
   and no longer depends on keyring, so keyring and ten packages only it needed
   leave the locks. The declared ranges in `pyproject.toml` are unchanged.
+- **Locks: dnspython 2.9.2 and opentelemetry-api 1.45.2**: both locked
+  versions were in the range of an advisory published on 2026-11-13. dnspython
+  2.9.0 could be made to use excessive memory and CPU by a crafted WKS record
+  in a zone file (GHSA-vvf4-9x63-8xvv, fixed in 2.9.2), and opentelemetry-api
+  1.45.1 parsed a crafted `traceparent` value in quadratic time
+  (GHSA-mf5v-w3w3-f6cg, fixed in 1.45.2). pmlens imports neither package:
+  dnspython comes with email-validator and opentelemetry-api with fastmcp and
+  mcp, and pmlens parses no zone files. An install with pipx or uvx already
+  resolved the fixed releases; the locks are what the hash-verified install and
+  CI use. No other locked version changes, and the declared ranges in
+  `pyproject.toml` are unchanged.
 
 ## [0.18.1] - 2026-11-11
 
