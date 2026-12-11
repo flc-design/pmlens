@@ -28,6 +28,18 @@
   resolved the fixed releases; the locks are what the hash-verified install and
   CI use. No other locked version changes, and the declared ranges in
   `pyproject.toml` are unchanged.
+- **Locks: filelock 4.3.2, fastmcp 4.2.6 and nine other updates**: the locked
+  filelock 4.2.9 was in the range of 30 advisories published on 2026-12-04
+  (5 medium, 25 low, all fixed in 4.3.0). The medium ones concern
+  `ReadWriteLock`, async locks and soft locks on Windows; pmlens uses
+  `FileLock` only, but filelock is a direct dependency. Also updated:
+  fastmcp and fastmcp-slim 4.2.6, pydantic 2.14.4 (pydantic-core 2.50.5),
+  pyyaml 6.0.4, tomlkit 0.15.3, uncalled-for 0.6.4 and, for development,
+  pip 26.3, pip-tools 7.7.0 and ruff 0.17.6. fastmcp 4.2 no longer depends on
+  authlib, so it leaves the locks. Each new version was published at least
+  seven days before the update, so fastmcp 4.2.7, filelock 4.3.3, pip 26.3.1
+  and ruff 0.17.7 are not taken yet. The declared ranges in `pyproject.toml`
+  are unchanged.
 
 ## [0.18.1] - 2026-11-11
 
