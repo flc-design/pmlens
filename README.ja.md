@@ -979,4 +979,15 @@ ruff format src/        # フォーマット
 
 ## ライセンス
 
-MIT — Shinichi Nakazato / FLC design Co., Ltd.
+pmlens 本体は [MIT License](https://github.com/flc-design/pmlens/blob/main/LICENSE) です — Shinichi Nakazato / FLC design Co., Ltd.
+
+**pmlens があなたのプロジェクトに入れるものは、0BSD でも使えます。** MIT と 0BSD のどちらを選んでも構いません。0BSD を選べば、あなたのリポジトリに pmlens の著作権表示を残す必要はありません。[BSD Zero Clause License](https://github.com/flc-design/pmlens/blob/main/LICENSES/0BSD.txt) では、次のものを、目的を問わず、出所を示さずに、使用・変更・再配布できます。
+
+- `CLAUDE.md` と `AGENTS.md` の PM Lens 節
+- pmlens が `.pm/` に作るファイルのうち、pmlens 自身が用意した文（ファイル先頭の見出し、`.pm/.gitignore`、ワークフローの各ステップの文など）
+- 生成したダッシュボードとプロンプトパックのうち、pmlens に由来する部分
+- `src/pmlens/templates/` のファイル（ワークフローの雛形をコピーして直す場合など）
+
+どの版が書き込んだものにも適用します。`pm-server` の名前で公開した版も含みます。これらの文と雛形への貢献は、両方のライセンスで受け取ります。
+
+あなたが記録した内容（タスク・判断・メモ・記憶）はあなたのもので、私たちは権利を主張しません。プロジェクトのダッシュボードは [Chart.js](https://www.chartjs.org/) を CDN から読み込みます。Chart.js は pmlens の一部ではなく、独自のライセンス（MIT）に従います。

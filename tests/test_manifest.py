@@ -284,6 +284,7 @@ class TestBundleBuild:
         assert "manifest.json" in names
         assert "README.md" in names
         assert "LICENSE" in names
+        assert "LICENSES/0BSD.txt" in names  # listed in pyproject's license-files
         assert "pyproject.toml" in names, (
             "uv server type needs pyproject.toml in the bundle so the host "
             "can install deps via `uv run`"

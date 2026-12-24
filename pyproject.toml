@@ -8,6 +8,8 @@ version = "0.18.1"
 description = "Project management MCP server for Claude Code & Codex CLI — track tasks, visualize progress, and manage decisions across AI coding hosts"
 readme = "README.md"
 license = "MIT"
+# LICENSES/0BSD.txt covers the text and templates pmlens supplies to a user's project.
+license-files = ["LICENSE", "LICENSES/*.txt"]
 requires-python = ">=3.11"
 authors = [{ name = "Shinichi Nakazato" }]
 keywords = ["claude-code", "codex-cli", "mcp", "mcp-server", "project-management", "ai-agents", "ai-coding-assistant"]
