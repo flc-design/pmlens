@@ -80,6 +80,15 @@
   queue shows hashtags only once they are scrubbed: for a draft that is not
   redacted yet, or that v0.18.1 or earlier redacted, it returns
   `hashtags: null` with `hashtags_withheld: true`.
+- **`pm_init` reads the project's files without following symlinks**:
+  `README.md`, `package.json`, `pyproject.toml`, `Cargo.toml` and `.git/config`
+  count as missing when they (or `.git`) are a symlink, are not a regular file
+  or are larger than 1 MiB (256 KiB for TOML), so text from outside the project
+  does not end up in `project.yaml`. This includes a `README.md` that links to
+  another file of the project: write the description in `.pm/project.yaml` by
+  hand. A deeply nested `package.json` no longer makes `pm_init` fail, and a
+  TOML file with names of thousands of dotted parts is skipped instead of taking
+  gigabytes of memory.
 
 ## [0.18.1] - 2026-11-11
 

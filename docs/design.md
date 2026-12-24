@@ -103,6 +103,7 @@ PM Lens が自動でやること：
    - `package.json` / `pyproject.toml` / `Cargo.toml` → プロジェクト名・バージョン
    - `.git` → リポジトリURL
    - `README.md` → プロジェクト概要
+   - リンクはたどらず、通常のファイルだけを読む（§7）
 4. 推定結果を表示して確認を求める
 
 ```yaml
@@ -1748,69 +1749,12 @@ v0.4.x 利用者は新形式を観測しないため後方互換が確保され�
 """プロジェクトの自動検出と情報推定。"""
 
 from pathlib import Path
-import tomllib, json, subprocess
 
 def detect_project_info(project_path: Path) -> dict:
     """プロジェクトディレクトリからメタ情報を自動推定。
-    package.json, pyproject.toml, Cargo.toml, .git, README.md を読む。"""
-    info = {
-        "name": project_path.name,
-        "display_name": project_path.name,
-        "version": "0.1.0",
-        "repository": None,
-        "description": "",
-    }
-    
-    # package.json (Node.js)
-    pkg_json = project_path / "package.json"
-    if pkg_json.exists():
-        pkg = json.loads(pkg_json.read_text())
-        info["name"] = pkg.get("name", info["name"])
-        info["version"] = pkg.get("version", info["version"])
-        info["description"] = pkg.get("description", "")
-    
-    # pyproject.toml (Python)
-    pyproject = project_path / "pyproject.toml"
-    if pyproject.exists():
-        with open(pyproject, "rb") as f:
-            pyp = tomllib.load(f)
-        proj = pyp.get("project", {})
-        info["name"] = proj.get("name", info["name"])
-        info["version"] = proj.get("version", info["version"])
-        info["description"] = proj.get("description", "")
-    
-    # Cargo.toml (Rust)
-    cargo_toml = project_path / "Cargo.toml"
-    if cargo_toml.exists():
-        with open(cargo_toml, "rb") as f:
-            cargo = tomllib.load(f)
-        pkg = cargo.get("package", cargo.get("workspace", {}).get("package", {}))
-        info["name"] = pkg.get("name", info["name"])
-        info["version"] = pkg.get("version", info["version"])
-        info["description"] = pkg.get("description", "")
-    
-    # Git remote URL
-    try:
-        result = subprocess.run(
-            ["git", "-C", str(project_path), "remote", "get-url", "origin"],
-            capture_output=True, text=True, timeout=5
-        )
-        if result.returncode == 0:
-            info["repository"] = result.stdout.strip()
-    except (subprocess.TimeoutExpired, FileNotFoundError):
-        pass
-    
-    # README.md
-    readme = project_path / "README.md"
-    if readme.exists() and not info["description"]:
-        lines = readme.read_text().splitlines()
-        for line in lines:
-            stripped = line.strip().lstrip("# ").strip()
-            if stripped and not stripped.startswith("!") and len(stripped) > 10:
-                info["description"] = stripped[:200]
-                break
-    
-    return info
+    name・version・description: Cargo.toml → package.json → pyproject.toml の順に読み、後が優先。
+    repository: .git/config の origin の URL（認証情報は除く）。
+    description が空の時: README.md で最初に 10 文字を超える行（200 文字まで）。"""
 
 
 def discover_projects(scan_path: Path) -> list[dict]:
@@ -1824,6 +1768,18 @@ def discover_projects(scan_path: Path) -> list[dict]:
             found.append({"path": str(project_path), "name": project_path.name})
     return found
 ```
+
+`detect_project_info` が読むファイルはリポジトリが同梱できるので、信用しない入力として扱う。
+
+- プロジェクトより下のリンクはたどらない（`_read_project_file`。`.git` 自体のリンクも含む）。プロジェクトの
+  中を指すリンクも読まない。先が、ユーザーの足した `.env` などでありうるため。
+- 通常のファイル以外（FIFO など）と、1 MiB（TOML は 256 KiB）を超えるファイルは読まない。
+- tomllib は、キーごとに表の名前とキーの前半を写すので、点で区切った名前が何千も続くと、時間とメモリが
+  ファイルの大きさの 2 乗で増える。行数と点の数から見積もり、大きすぎるファイルは解析しない（`_parse_toml`）。
+- 読めないファイルは、無い時と同じ既定値にし、知らせない。推定は初期値で、ユーザーが `project.yaml` を直せる。
+
+`git` は実行しない（§3 の「git に shell out しない」）。`read_git_branch` は、取り出すのがブランチ名だけなので、
+`.git` がリンクでも読む（`.git` を別の場所に置くプロジェクトで、track が失われないようにする）。
 
 ---
 

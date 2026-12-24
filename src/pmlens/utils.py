@@ -138,11 +138,12 @@ def _open_dir_nofollow(path: Path | str, dir_fd: int | None = None) -> int | Non
 def read_file_in_dir(directory: Path, name: str | Sequence[str], max_bytes: int) -> bytes | None:
     """Read a file under ``directory`` once, following no symlink on the way.
 
-    For files a repository supplies (workflow templates, prompt-pack templates):
-    a symlink there could point at any file the server can read, and a check on
-    the path followed by a separate open can be raced by swapping the path in
-    between (PMSERV-270, PMSERV-271). ``directory``, each subdirectory in
-    ``name`` and the file are opened in turn relative to the previous one with
+    For files a repository supplies (workflow templates, prompt-pack templates,
+    the manifests ``pm_init`` reads): a symlink there could point at any file
+    the server can read, and a check on the path followed by a separate open can
+    be raced by swapping the path in between (PMSERV-270, PMSERV-271).
+    ``directory``, each subdirectory in ``name`` and the file are opened in turn
+    relative to the previous one with
     ``O_NOFOLLOW``, and the file is checked on its descriptor. Containment is
     by path: a hard link needs write access to the project and is not refused.
     Where ``os.open`` takes no ``dir_fd`` (Windows), symlinks are refused by a
