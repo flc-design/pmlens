@@ -1982,4 +1982,4 @@ Memory Layer 基盤、セッション継続、横断検索・自動化、運用�
 5. **AI-native** — Claude Code が自然に読み書きできるフォーマット
 6. **Visual-first** — 数字よりグラフ、テキストよりカンバン
 7. **Incremental** — 最小限から始めて段階的に機能追加
-8. **Non-invasive** — プロジェクトの構造を変更しない（.pm/ を追加するだけ）
+8. **Non-invasive** — .pm/、CLAUDE.md / AGENTS.md の印を付けた節、変更前のファイルの控え（.bak）を加える。プロジェクトのコードは変更しない

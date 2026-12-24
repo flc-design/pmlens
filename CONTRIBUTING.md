@@ -1,7 +1,44 @@
 # Contributing to PM Lens (pmlens)
 
-Thanks for helping improve PM Lens! This guide covers the **development
-environment**, which is intentionally split into two halves.
+Thanks for helping improve PM Lens! This guide covers what we accept, how to
+sign your commits, and the **development environment**, which is intentionally
+split into two halves.
+
+## What we accept
+
+- **Bug fixes and security fixes**: yes, including corrections to wrong
+  documentation. For a vulnerability, report it privately first
+  ([SECURITY.md](SECURITY.md)) and do not open a public pull request; if you
+  have a fix, say so in the report.
+- **New features and larger refactors**: open an issue first and wait for an
+  answer before you write code. We usually close a feature pull request that
+  was not agreed on, because maintenance time goes to correctness and data
+  safety first.
+
+We review on a best-effort basis and do not promise a response time.
+
+## Sign your commits (DCO)
+
+There is no contributor license agreement to sign, and you keep the copyright
+in your work. We ask outside contributors for one line per commit instead:
+
+```bash
+git commit -s -m "fix: ..."
+```
+
+`-s` adds `Signed-off-by: Your Name <you@example.com>`. With it you state that
+you have the right to submit the change, as described in the
+[Developer Certificate of Origin 1.1](https://developercertificate.org/). The
+line stays in the public git history.
+
+Contributions are accepted under the license terms that the
+[License section of the README](README.md#license) gives for what they change.
+
+### If you used an AI assistant
+
+That is fine; pmlens itself is developed with AI assistants. Say so in the pull
+request, make sure you understand the change and can explain it, and add the
+sign-off yourself: it is a statement that only a person can make.
 
 ## The "tool" vs "development" split (ADR-036)
 

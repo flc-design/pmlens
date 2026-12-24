@@ -41,6 +41,20 @@
   and ruff 0.17.7 are not taken yet. The declared ranges in `pyproject.toml`
   are unchanged.
 
+### Documentation
+
+- **Security policy**: `SECURITY.md` says how to report a vulnerability
+  privately, which versions get fixes, and what counts as a vulnerability in
+  pmlens.
+- **Support and contributing**: the README states which version is supported,
+  where it is tested, that the features one person can use today stay free and
+  open source, and which pull requests we take. `CONTRIBUTING.md` asks outside
+  contributors to sign their commits off (Developer Certificate of Origin);
+  there is no contributor license agreement.
+- The README and the design document no longer say that pmlens only adds
+  `.pm/`: it also writes a marked section into `CLAUDE.md` / `AGENTS.md` and
+  keeps a `.bak` copy of that file before each change.
+
 ## [0.18.1] - 2026-11-11
 
 ### Fixed
