@@ -53,6 +53,15 @@
   list or has an empty or nested entry, a key given twice or misspelt, and a
   symlinked file are refused too. Entries now count as they are written: an
   unquoted `0120` used to be read as the number 80, and a date was dropped.
+- **Ledgers in `.pm` are read without following symlinks**, as they have been
+  written since 0.17.0. `project.yaml`, `tasks.yaml`, `decisions.yaml`,
+  `milestones.yaml`, `risks.yaml`, `knowledge.yaml`, `workflows.yaml`,
+  `tracks.yaml` and `daily/` must be regular files, UTF-8 and at most 64 MiB;
+  anything else gives an error that names the file and quotes nothing from it.
+  `pm_list` and the portfolio dashboard show a project whose files cannot be
+  read as `unreadable` instead of failing for every project. A symlinked `.pm`
+  itself keeps working, and is still the way to keep the data elsewhere or
+  share it.
 
 ## [0.18.1] - 2026-11-11
 

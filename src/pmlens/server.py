@@ -1223,9 +1223,9 @@ def _posture_unset_notice() -> dict:
     )
 
 
-# Entries in .pm pmlens writes; a symlink at any of them is refused on write
-# (PMSERV-277). The names are fixed, so listing them quotes nothing.
-_PM_WRITE_ENTRIES = (
+# Entries in .pm pmlens writes or reads; a symlink at any of them is refused
+# (PMSERV-277, PMSERV-278). The names are fixed, so listing them quotes nothing.
+_PM_ENTRIES = (
     PM_GITIGNORE,
     ".locks",
     "daily",
@@ -1244,13 +1244,15 @@ _PM_WRITE_ENTRIES = (
     "workflows.yaml",
     "milestones.yaml",
     "risks.yaml",
+    "tracks.yaml",
+    "redaction.yaml",
 )
 
 
 def _pm_symlink_warning(pm_path: Path) -> dict | None:
     """A warning naming the entries in .pm that are symlinks, or None."""
     linked = []
-    for name in _PM_WRITE_ENTRIES:
+    for name in _PM_ENTRIES:
         try:
             if (pm_path / name).is_symlink():
                 linked.append(name)
@@ -1262,7 +1264,7 @@ def _pm_symlink_warning(pm_path: Path) -> dict | None:
         level="warning",
         code="symlinks_in_pm_refused",
         message=(
-            "These entries in .pm are symlinks, and pmlens does not write through them: "
+            "These entries in .pm are symlinks, and pmlens does not follow them: "
             + ", ".join(linked)
         ),
         remediation=(
@@ -6536,8 +6538,13 @@ def pm_list() -> list:
         }
 
         if (pm_path / "project.yaml").exists():
-            project = load_project(pm_path)
-            tasks = load_tasks(pm_path)
+            try:
+                project = load_project(pm_path)
+                tasks = load_tasks(pm_path)
+            except LedgerReadError as exc:
+                # One project's file (a symlink, broken YAML) must not hide the rest.
+                projects.append({**info, "status": "unreadable", "error": str(exc)})
+                continue
             done = sum(1 for t in tasks if t.status == TaskStatus.DONE)
             info.update(
                 {

@@ -212,6 +212,11 @@ def resolve_project_path(project_path: str | None = None) -> Path:
     └── 2026-04-08.yaml # 日次ログ（自動生成）
 ```
 
+`.pm` の中身はリポジトリが同梱できるので、信用しない入力として扱う。台帳は、読む時も書く時も
+`.pm` より下でリンクをたどらず（`storage._load_yaml(root=pm_path)`・`_save_yaml(root=pm_path)`）、
+通常のファイル以外・64 MiB を超えるファイル・UTF-8 でないファイルは、中身を引用しないエラーにする。
+`.pm` 自体のリンクはユーザーの選択なので従う。`~/.pm` の registry と同梱のテンプレートは対象外。
+
 #### project.yaml
 
 ```yaml

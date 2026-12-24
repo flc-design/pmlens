@@ -1,4 +1,4 @@
-"""Writes into .pm/ follow no symlink a repository shipped there (PMSERV-277).
+"""Writes and reads in .pm/ follow no symlink a repository shipped there (PMSERV-277).
 
 git checks symlinks out as links, so a cloned repository can put
 ``.pm/.locks/.gitignore``, ``.pm/.locks``, ``.pm/daily`` or a ledger file in
@@ -20,9 +20,25 @@ from pathlib import Path
 import pytest
 
 import pmlens.server as srv
-from pmlens.ledger_errors import LedgerWriteRefused
-from pmlens.models import DailyLogEntry, LogCategory, Task
-from pmlens.storage import add_daily_log, add_task, init_pm_directory, load_tasks
+from pmlens.ledger_errors import LedgerReadError, LedgerWriteRefused
+from pmlens.models import DailyLog, DailyLogEntry, LogCategory, Task
+from pmlens.storage import (
+    _save_tasks,
+    _save_yaml,
+    add_daily_log,
+    add_task,
+    init_pm_directory,
+    load_daily_log,
+    load_decisions,
+    load_knowledge,
+    load_milestones,
+    load_project,
+    load_registry,
+    load_risks,
+    load_tasks,
+    load_tracks,
+    load_workflows,
+)
 
 
 def _project(tmp_path: Path) -> Path:
@@ -108,8 +124,11 @@ class TestLedgers:
         (pm / "daily").symlink_to(outside, target_is_directory=True)
         entry = DailyLogEntry(time="10:00", category=LogCategory.NOTE, entry="x")
 
-        with pytest.raises(LedgerWriteRefused, match=r"\.pm/daily/"):
+        with pytest.raises(LedgerReadError, match=r"daily/2026-10-20\.yaml"):  # read first
             add_daily_log(pm, entry, dt.date(2026, 10, 20))
+        log = DailyLog(date=dt.date(2026, 10, 20), entries=[entry])
+        with pytest.raises(LedgerWriteRefused, match=r"\.pm/daily/"):
+            _save_yaml(pm / "daily" / "2026-10-20.yaml", log.model_dump(mode="json"), "x", root=pm)
 
         assert list(outside.iterdir()) == []
 
@@ -120,8 +139,10 @@ class TestLedgers:
         other.write_text("tasks: []\n", encoding="utf-8")
         (pm / "tasks.yaml").symlink_to(other)
 
-        with pytest.raises(LedgerWriteRefused, match=r"\.pm/tasks\.yaml"):
+        with pytest.raises(LedgerReadError, match=r"tasks\.yaml"):  # read first
             add_task(pm, _task(1))
+        with pytest.raises(LedgerWriteRefused, match=r"\.pm/tasks\.yaml"):
+            _save_tasks(pm, [_task(1)])
 
         assert (pm / "tasks.yaml").is_symlink()
         assert other.read_text(encoding="utf-8") == "tasks: []\n"
@@ -155,6 +176,167 @@ class TestLedgers:
         finally:
             os.umask(old)
         assert stat.S_IMODE(ledger.stat().st_mode) == 0o664
+
+
+def _pm(tmp_path: Path) -> Path:
+    """An empty ``.pm``."""
+    pm = tmp_path / "bare" / ".pm"
+    pm.mkdir(parents=True)
+    return pm
+
+
+# Text of a file outside the project; it must not reach a response or an error.
+_OUTSIDE_TEXT = "outside-the-project"
+
+_READERS = {
+    "project.yaml": (load_project, f"name: {_OUTSIDE_TEXT}\n"),
+    "tasks.yaml": (
+        load_tasks,
+        f"tasks:\n- {{id: X-001, title: {_OUTSIDE_TEXT}, phase: p}}\n",
+    ),
+    "decisions.yaml": (
+        load_decisions,
+        f"decisions:\n- {{id: ADR-001, title: {_OUTSIDE_TEXT}}}\n",
+    ),
+    "milestones.yaml": (
+        load_milestones,
+        f"milestones:\n- {{id: M1, name: {_OUTSIDE_TEXT}}}\n",
+    ),
+    "risks.yaml": (load_risks, f"risks:\n- {{id: RISK-001, title: {_OUTSIDE_TEXT}}}\n"),
+    "knowledge.yaml": (
+        load_knowledge,
+        f"knowledge:\n- {{id: KR-001, title: {_OUTSIDE_TEXT}}}\n",
+    ),
+    "workflows.yaml": (load_workflows, f"workflows:\n- {{id: WF-001, name: {_OUTSIDE_TEXT}}}\n"),
+    "tracks.yaml": (load_tracks, f"tracks:\n  main: [{_OUTSIDE_TEXT}]\n"),
+    "daily/2026-01-02.yaml": (
+        lambda pm: load_daily_log(pm, dt.date(2026, 1, 2)),
+        f"date: 2026-01-02\nentries:\n- {{time: '09:00', entry: {_OUTSIDE_TEXT}}}\n",
+    ),
+}
+
+
+class TestLedgerReads:
+    """Reading a ledger follows no link below .pm either (PMSERV-278)."""
+
+    @pytest.mark.parametrize("name", list(_READERS))
+    def test_a_linked_ledger_is_refused_without_its_content(self, tmp_path, name):
+        reader, text = _READERS[name]
+        pm = _pm(tmp_path)
+        target = _outside(tmp_path) / "file.yaml"
+        target.write_text(text, encoding="utf-8")
+        link = pm / name
+        link.parent.mkdir(exist_ok=True)
+        link.symlink_to(target)
+
+        with pytest.raises(LedgerReadError) as refused:
+            reader(pm)
+
+        assert "symlink" in str(refused.value)
+        assert Path(name).name in str(refused.value)
+        assert _OUTSIDE_TEXT not in str(refused.value)
+        assert str(target) not in str(refused.value)
+
+    def test_a_linked_daily_directory_is_refused(self, tmp_path):
+        reader, text = _READERS["daily/2026-01-02.yaml"]
+        pm = _pm(tmp_path)
+        outside = _outside(tmp_path)
+        (outside / "2026-01-02.yaml").write_text(text, encoding="utf-8")
+        (pm / "daily").symlink_to(outside, target_is_directory=True)
+        with pytest.raises(LedgerReadError, match="symlink"):
+            reader(pm)
+
+    def test_a_dangling_link_is_refused_not_read_as_empty(self, tmp_path):
+        pm = _pm(tmp_path)
+        (pm / "tasks.yaml").symlink_to(tmp_path / "nowhere.yaml")
+        with pytest.raises(LedgerReadError, match="symlink"):
+            load_tasks(pm)
+
+    def test_the_tools_do_not_return_the_targets_text(self, tmp_path):
+        from pmlens.server import pm_dashboard, pm_status, pm_tasks
+
+        pm = _pm(tmp_path)
+        (pm / "project.yaml").write_text("name: demo\n", encoding="utf-8")
+        target = _outside(tmp_path) / "file.yaml"
+        target.write_text(_READERS["tasks.yaml"][1], encoding="utf-8")
+        (pm / "tasks.yaml").symlink_to(target)
+        for tool in (pm_tasks, pm_status, pm_dashboard):
+            with pytest.raises(LedgerReadError) as refused:
+                tool(project_path=str(pm.parent))
+            assert _OUTSIDE_TEXT not in str(refused.value)
+
+    def test_one_linked_ledger_does_not_hide_the_other_projects(self, tmp_path):
+        from pmlens.dashboard import render_portfolio_dashboard
+        from pmlens.server import pm_init, pm_list
+
+        roots = [tmp_path / "good", tmp_path / "linked"]
+        for root in roots:
+            root.mkdir()
+            pm_init(project_path=str(root))
+        target = _outside(tmp_path) / "file.yaml"
+        target.write_text(_READERS["tasks.yaml"][1], encoding="utf-8")
+        (roots[1] / ".pm" / "tasks.yaml").unlink(missing_ok=True)
+        (roots[1] / ".pm" / "tasks.yaml").symlink_to(target)
+
+        listed = {entry["name"]: entry for entry in pm_list()}
+        text = render_portfolio_dashboard(format="text")
+
+        assert listed["good"]["status"] == "development"
+        assert listed["linked"]["status"] == "unreadable"
+        assert "symlink" in listed["linked"]["error"]
+        assert _OUTSIDE_TEXT not in str(listed)
+        assert "Good" in text and "unreadable" in text
+        assert "linked" in render_portfolio_dashboard(format="html")
+
+    def test_verify_commands_do_not_come_through_a_link(self, tmp_path):
+        from pmlens.prompt_pack import read_verify_commands
+
+        pm = _pm(tmp_path)
+        target = _outside(tmp_path) / "file.yaml"
+        target.write_text(f"verify_commands: [{_OUTSIDE_TEXT}]\n", encoding="utf-8")
+        (pm / "project.yaml").symlink_to(target)
+        assert read_verify_commands(pm) == []
+
+    def test_what_is_not_a_plain_utf8_file_is_refused(self, tmp_path, monkeypatch):
+        pm = _pm(tmp_path)
+        ledger = pm / "tasks.yaml"
+        os.mkfifo(ledger)  # opening it for reading would wait for a writer
+        with pytest.raises(LedgerReadError, match="not a regular file"):
+            load_tasks(pm)
+        ledger.unlink()
+        ledger.write_bytes(b"tasks: \xff\n")
+        with pytest.raises(LedgerReadError, match="UTF-8"):
+            load_tasks(pm)
+        monkeypatch.setattr("pmlens.storage._LEDGER_MAX_BYTES", 10)
+        ledger.write_text("tasks: []\n# more\n", encoding="utf-8")
+        with pytest.raises(LedgerReadError, match="larger than 10 bytes"):
+            load_tasks(pm)
+
+    def test_a_symlinked_pm_directory_is_read(self, tmp_path):
+        real = _outside(tmp_path)
+        (real / "daily").mkdir()
+        for name, (_, text) in _READERS.items():
+            (real / name).write_text(text, encoding="utf-8")
+        root = tmp_path / "linked"
+        root.mkdir()
+        (root / ".pm").symlink_to(real, target_is_directory=True)
+        assert load_project(root / ".pm").name == _OUTSIDE_TEXT
+        assert [t.title for t in load_tasks(root / ".pm")] == [_OUTSIDE_TEXT]
+        assert load_tracks(root / ".pm") == {"main": [_OUTSIDE_TEXT]}
+        assert len(_READERS["daily/2026-01-02.yaml"][0](root / ".pm").entries) == 1
+
+    def test_the_home_registry_may_still_be_a_link(self, tmp_path):
+        target = _outside(tmp_path) / "registry.yaml"
+        target.write_text("projects:\n- {path: /x, name: x}\n", encoding="utf-8")
+        home = tmp_path / "home-pm"
+        home.mkdir()
+        (home / "registry.yaml").symlink_to(target)
+        assert [p.name for p in load_registry(home).projects] == ["x"]
+
+    def test_crlf_ledgers_read_as_before(self, tmp_path):
+        pm = _pm(tmp_path)
+        (pm / "project.yaml").write_bytes(b"name: demo\r\ndescription: |\r\n  a\r\n  b\r\n")
+        assert load_project(pm).description == "a\nb\n"
 
 
 def test_the_tool_reports_the_refusal_without_raising_raw_os_errors(tmp_path):
