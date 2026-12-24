@@ -47,7 +47,7 @@ import datetime as _dt
 import errno
 import os
 import threading
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from itertools import chain
@@ -83,6 +83,7 @@ from .models import (
     WorkflowNotFoundError,
     WorkflowStep,
     WorkflowTemplate,
+    strip_url_credentials,
 )
 from .utils import (
     FileRefusedError,
@@ -206,10 +207,80 @@ def _expanded_size(root: object, limit: int) -> int:
     return memo[id(root)]
 
 
-def _load_yaml(path: Path) -> dict | list | None:
-    if not path.exists():
+# A project ledger larger than this is not read. The largest ones seen are under
+# 1 MiB, and PyYAML would take minutes over a file near the limit.
+_LEDGER_MAX_BYTES = 64 * 1024 * 1024
+
+
+def _load_yaml(path: Path, *, root: Path | None = None) -> dict | list | None:
+    """Parse a YAML ledger, or None when there is no such file.
+
+    Args:
+        path: The file to read.
+        root: For a project ledger, its ``.pm`` directory: a symlink at the file
+            or at a directory between the two is refused, since the text of
+            whatever it points at would end up in tool responses (PMSERV-278).
+            ``.pm`` itself may be a symlink. None for files no repository
+            supplies (the ``~/.pm`` registry, the built-in templates), which are
+            read as before.
+
+    Raises:
+        LedgerReadError: The file cannot be read or is not valid YAML; quotes
+            nothing from it.
+    """
+    if root is None:
+        if not path.exists():
+            return None
+        return _parse_yaml_text(path.read_text(encoding="utf-8"), path.name)
+    parts = path.relative_to(root).parts
+    try:
+        directory = root.resolve()
+    except (OSError, RuntimeError):  # a link loop
+        summary = "the .pm directory could not be opened"
+        raise LedgerReadError(f"{path.name}: {summary}", summary) from None
+    return _read_contained_yaml(
+        directory,
+        parts,
+        "/".join(parts),
+        _LEDGER_MAX_BYTES,
+        refused="pmlens does not follow symlinks inside .pm (to move or share the data, make "
+        ".pm itself the symlink)",
+    )
+
+
+def _read_contained_yaml(
+    directory: Path, name: str | Sequence[str], file: str, max_bytes: int, *, refused: str
+) -> dict | list | None:
+    """Parse a YAML file below ``directory``, or None when there is no such file.
+
+    The file is read once without following a symlink (utils.read_file_in_dir),
+    so neither a link nor a swap after a check can redirect it elsewhere.
+
+    Args:
+        directory: The directory the file must be under.
+        name: The file name, or its path below ``directory`` as parts.
+        file: The name to use in messages.
+        max_bytes: The largest file accepted.
+        refused: What a message says after the reason for refusing the file.
+
+    Raises:
+        LedgerReadError: The file exists but is a symlink (or a directory on the
+            way is), not a regular file, larger than the limit, not UTF-8 or not
+            valid YAML.
+    """
+    try:
+        raw = read_file_in_dir(directory, name, max_bytes)
+    except FileRefusedError as exc:
+        summary = f"{exc}; {refused}"
+        raise LedgerReadError(f"{file}: {summary}", summary) from None
+    if raw is None:
         return None
-    return _parse_yaml_text(path.read_text(encoding="utf-8"), path.name)
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        summary = "the file is not UTF-8 text"
+        raise LedgerReadError(f"{file}: {summary}", summary) from None
+    return _parse_yaml_text(text, file)
 
 
 def _parse_yaml_text(text: str, name: str) -> dict | list | None:
@@ -518,14 +589,14 @@ def _merge_raw_extras(model: BaseModel, data: dict) -> None:
             _merge_raw_extras(value, data[name])
 
 
-def _with_sibling_keys(path: Path, list_key: str, items: list[dict]) -> dict:
+def _with_sibling_keys(path: Path, list_key: str, items: list[dict], *, root: Path) -> dict:
     """Build a ledger document that keeps the file's other top-level keys.
 
     Whole-file rewrites used to emit only ``{list_key: [...]}``, so any
     top-level key a newer pmlens (or a person) added was dropped on the next
     write (PMSERV-218). Key order is preserved; ``list_key`` stays in place.
     """
-    existing = _load_yaml(path)
+    existing = _load_yaml(path, root=root)
     if not isinstance(existing, dict):
         return {list_key: items}
     doc = {k: (items if k == list_key else v) for k, v in existing.items()}
@@ -563,10 +634,20 @@ def _reject_duplicate_id(existing_ids: Iterable[str], new_id: str, ledger: str) 
 
 def load_project(pm_path: Path) -> Project:
     """Load project.yaml. Returns default Project if file doesn't exist."""
-    data = _load_yaml(pm_path / "project.yaml")
+    data = _load_yaml(pm_path / "project.yaml", root=pm_path)
     if data is None:
         return Project(name=pm_path.parent.name)
     return build_record(Project, data, "project.yaml")
+
+
+def saved_repository_has_credentials(pm_path: Path) -> bool:
+    """Whether ``repository`` in project.yaml itself still holds credentials.
+
+    :class:`Project` leaves them out of what it loads, so only the file shows it.
+    """
+    data = _load_yaml(pm_path / "project.yaml", root=pm_path)
+    url = data.get("repository") if isinstance(data, dict) else None
+    return isinstance(url, str) and strip_url_credentials(url) != url
 
 
 def _save_project(pm_path: Path, project: Project) -> None:
@@ -595,7 +676,7 @@ def load_tracks(pm_path: Path) -> dict[str, list[str]]:
     label left with no patterns is omitted. Raises ``PmServerError`` on
     malformed YAML (callers may degrade to raw-branch resolution).
     """
-    data = _load_yaml(pm_path / "tracks.yaml")
+    data = _load_yaml(pm_path / "tracks.yaml", root=pm_path)
     if not isinstance(data, dict):
         return {}
     raw = data.get("tracks")
@@ -619,7 +700,7 @@ def load_tracks(pm_path: Path) -> dict[str, list[str]]:
 
 def load_tasks(pm_path: Path) -> list[Task]:
     """Load all tasks from tasks.yaml."""
-    data = _load_yaml(pm_path / "tasks.yaml")
+    data = _load_yaml(pm_path / "tasks.yaml", root=pm_path)
     if data is None or not isinstance(data, dict) or "tasks" not in data:
         return []
     return build_records(Task, data["tasks"], "tasks.yaml", "tasks")
@@ -710,7 +791,7 @@ def next_task_number(pm_path: Path) -> int:
 
 def load_decisions(pm_path: Path) -> list[Decision]:
     """Load all ADRs from decisions.yaml."""
-    data = _load_yaml(pm_path / "decisions.yaml")
+    data = _load_yaml(pm_path / "decisions.yaml", root=pm_path)
     if data is None or not isinstance(data, dict) or "decisions" not in data:
         return []
     return build_records(Decision, data["decisions"], "decisions.yaml", "decisions")
@@ -721,7 +802,7 @@ def _save_decisions(pm_path: Path, decisions: list[Decision]) -> None:
     path = pm_path / "decisions.yaml"
     _save_yaml(
         path,
-        _with_sibling_keys(path, "decisions", [_model_dump(d) for d in decisions]),
+        _with_sibling_keys(path, "decisions", [_model_dump(d) for d in decisions], root=pm_path),
         "decisions.yaml",
         root=pm_path,
     )
@@ -1841,7 +1922,7 @@ def change_decision_posture(
 
 def load_milestones(pm_path: Path) -> list[Milestone]:
     """Load milestones from milestones.yaml."""
-    data = _load_yaml(pm_path / "milestones.yaml")
+    data = _load_yaml(pm_path / "milestones.yaml", root=pm_path)
     if data is None or not isinstance(data, dict) or "milestones" not in data:
         return []
     return build_records(Milestone, data["milestones"], "milestones.yaml", "milestones")
@@ -1871,7 +1952,7 @@ def add_milestone(pm_path: Path, milestone: Milestone) -> Milestone:
 
 def load_risks(pm_path: Path) -> list[Risk]:
     """Load risks from risks.yaml."""
-    data = _load_yaml(pm_path / "risks.yaml")
+    data = _load_yaml(pm_path / "risks.yaml", root=pm_path)
     if data is None or not isinstance(data, dict) or "risks" not in data:
         return []
     return build_records(Risk, data["risks"], "risks.yaml", "risks")
@@ -1909,7 +1990,7 @@ def next_risk_number(pm_path: Path) -> int:
 
 def load_knowledge(pm_path: Path) -> list[KnowledgeRecord]:
     """Load all knowledge records from knowledge.yaml."""
-    data = _load_yaml(pm_path / "knowledge.yaml")
+    data = _load_yaml(pm_path / "knowledge.yaml", root=pm_path)
     if data is None or not isinstance(data, dict) or "knowledge" not in data:
         return []
     return build_records(KnowledgeRecord, data["knowledge"], "knowledge.yaml", "knowledge")
@@ -1920,7 +2001,7 @@ def _save_knowledge(pm_path: Path, records: list[KnowledgeRecord]) -> None:
     path = pm_path / "knowledge.yaml"
     _save_yaml(
         path,
-        _with_sibling_keys(path, "knowledge", [_model_dump(r) for r in records]),
+        _with_sibling_keys(path, "knowledge", [_model_dump(r) for r in records], root=pm_path),
         "knowledge.yaml",
         root=pm_path,
     )
@@ -1979,7 +2060,7 @@ def load_daily_log(pm_path: Path, log_date: _dt.date | None = None) -> DailyLog:
     """Load a daily log for the given date (default: today)."""
     log_date = log_date or _dt.date.today()
     log_file = pm_path / "daily" / f"{log_date.isoformat()}.yaml"
-    data = _load_yaml(log_file)
+    data = _load_yaml(log_file, root=pm_path)
     if data is None:
         return DailyLog(date=log_date)
     return build_record(DailyLog, data, f"daily/{log_file.name}")
@@ -2227,7 +2308,7 @@ def get_builtin_templates_dir_status() -> dict:
 
 def load_workflows(pm_path: Path) -> list[Workflow]:
     """Load all workflows from workflows.yaml."""
-    data = _load_yaml(pm_path / "workflows.yaml")
+    data = _load_yaml(pm_path / "workflows.yaml", root=pm_path)
     if data is None or not isinstance(data, dict) or "workflows" not in data:
         return []
     return build_records(Workflow, data["workflows"], "workflows.yaml", "workflows")
@@ -2353,26 +2434,12 @@ def _custom_templates_dir(pm_path: Path) -> Path | None:
 def _read_template(directory: Path, name: str, file: str) -> dict | list | None:
     """Parse ``directory/{name}.yaml``, or None when there is no such file.
 
-    The file is read once without following a symlink (utils.read_file_in_dir),
-    so neither a link nor a swap after a check can redirect it elsewhere.
-
     Raises:
-        LedgerReadError: The file exists but is a symlink, not a regular file,
-            larger than the limit, not UTF-8 or not valid YAML.
+        LedgerReadError: As :func:`_read_contained_yaml`.
     """
-    try:
-        raw = read_file_in_dir(directory, f"{name}.yaml", _TEMPLATE_MAX_BYTES)
-    except FileRefusedError as exc:
-        summary = f"{exc}; it is not read"
-        raise LedgerReadError(f"{file}: {summary}", summary) from None
-    if raw is None:
-        return None
-    try:
-        text = raw.decode("utf-8")
-    except UnicodeDecodeError:
-        summary = "the file is not UTF-8 text"
-        raise LedgerReadError(f"{file}: {summary}", summary) from None
-    return _parse_yaml_text(text, file)
+    return _read_contained_yaml(
+        directory, f"{name}.yaml", file, _TEMPLATE_MAX_BYTES, refused="it is not read"
+    )
 
 
 def load_workflow_template(name: str, pm_path: Path | None = None) -> WorkflowTemplate:

@@ -212,6 +212,18 @@ def resolve_project_path(project_path: str | None = None) -> Path:
     └── 2026-04-08.yaml # 日次ログ（自動生成）
 ```
 
+`.pm` の中身はリポジトリが同梱できるので、信用しない入力として扱う。台帳は、読む時も書く時も
+`.pm` より下でリンクをたどらず（`storage._load_yaml(root=pm_path)`・`_save_yaml(root=pm_path)`）、
+通常のファイル以外・64 MiB を超えるファイル・UTF-8 でないファイルは、中身を引用しないエラーにする。
+`.pm` 自体のリンクはユーザーの選択なので従う。`~/.pm` の registry と同梱のテンプレートは対象外。
+
+`memory.db` と下書きの DB（`drafts.db` / `x_drafts.db`）は `safe_sqlite.connect_store` だけで開く。
+リンクを拒むほか、何かを書く前に `sqlite_master` の文を pmlens 自身の DDL（`StoreSchema`）と照合し、
+一致しないトリガー・仮想テーブル、すべてのビュー、pmlens の表の生成列、定義の違う `x_drafts` が
+あれば拒む。ユーザーが
+足した普通の表と索引は許す。トリガーか FTS の定義を変える時は、以前の版が作った DB を拒まないよう、
+古い文も許可リストに残す（tests/test_store_schema.py が v0.3.3〜v0.18.1 の文を固定している）。
+
 #### project.yaml
 
 ```yaml
@@ -771,7 +783,9 @@ def pm_init(project_path: str | None = None, project_name: str | None = None,
     .pm/ ディレクトリを作成し、グローバルレジストリに自動登録する。
     project_path 省略時はカレントディレクトリ。
     project_name 省略時はディレクトリ名 or package.json/pyproject.toml から推定。
-    git リポジトリURLやREADMEからの情報も自動収集する。
+    git リポジトリURLやREADMEからの情報も自動収集する。リポジトリURLの認証情報
+    （https は user:password@ の全体、ssh などはパスワードだけ）は除いて保存する。
+    以前の版が保存した project.yaml の repository も、読む時に除く。
     decision_posture（S2）: bold | cautious。ユーザーが選んだ時だけ渡す。設定するのは
     その呼び出しで project.yaml を作った新しいプロジェクトで、姿勢が unset の時だけ
     （§3.3 の decision_policy.yaml。既存のプロジェクトでは変えず、変更ツールを案内する）。"""

@@ -29,7 +29,6 @@ import re
 from collections.abc import Callable
 from pathlib import Path
 
-import yaml
 from jinja2 import (
     BaseLoader,
     ChoiceLoader,
@@ -41,11 +40,19 @@ from jinja2 import (
 from jinja2.loaders import split_template_path
 from jinja2.sandbox import ImmutableSandboxedEnvironment
 
-from . import safe_yaml
 from .ledger_errors import LedgerWriteRefused
 from .memory import MemoryStore, _has_pm_server_schema
-from .models import Decision, Memory, MemoryType, Project, SuggestedModel, Task, TaskStatus
-from .storage import load_decisions, load_project, load_tasks
+from .models import (
+    Decision,
+    Memory,
+    MemoryType,
+    PmServerError,
+    Project,
+    SuggestedModel,
+    Task,
+    TaskStatus,
+)
+from .storage import _load_yaml, load_decisions, load_project, load_tasks
 from .utils import FileRefusedError, read_file_in_dir, write_file_below, write_file_in_dir
 
 # Built-in template dir (shared with dashboard). The two-layer override adds the
@@ -76,12 +83,9 @@ def read_verify_commands(pm_path: Path) -> list[str]:
     Returns ``[]`` when the key is absent, malformed, or the file is unreadable,
     so a project without the field still generates a valid pack.
     """
-    project_yaml = pm_path / "project.yaml"
-    if not project_yaml.exists():
-        return []
     try:
-        data = safe_yaml.safe_load(project_yaml.read_text(encoding="utf-8")) or {}
-    except (OSError, yaml.YAMLError):
+        data = _load_yaml(pm_path / "project.yaml", root=pm_path)
+    except (OSError, PmServerError):
         return []
     # A project.yaml whose root is valid YAML but not a mapping (a list, bare
     # scalar, or int) safe_loads to a non-dict; guard before .get() so the
@@ -740,7 +744,7 @@ def run_prompt_pack(
     try:
         if mem_db.exists() and _has_pm_server_schema(mem_db):
             store = MemoryStore(mem_db, readonly=True)
-    except LedgerWriteRefused as exc:  # a refused store (a symlink in .pm): no cautions
+    except LedgerWriteRefused as exc:  # a store pmlens refuses to open: no cautions
         warnings.append(f"memory_store_refused: {exc}; the pack has no memory cautions")
     if store is not None:
         try:

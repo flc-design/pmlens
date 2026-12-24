@@ -15,7 +15,7 @@ from pathlib import Path
 
 from .ledger_errors import LedgerReadError, LedgerWriteRefused, build_record
 from .models import Memory, MemoryType, SessionSummary
-from .safe_sqlite import connect_store, refusal_message
+from .safe_sqlite import StoreSchema, connect_store, refusal_message
 from .utils import FileRefusedError
 
 # ─── Tag helpers ────────────────────────────────────
@@ -241,7 +241,7 @@ def _connect_readonly(db_path: Path) -> sqlite3.Connection:
         conn = sqlite3.connect(":memory:", check_same_thread=False)
     else:
         try:
-            opened = connect_store(db_path, readonly=True)
+            opened = connect_store(db_path, schema=_STORE_SCHEMA, readonly=True)
         except FileRefusedError as exc:
             raise _store_refused(db_path, exc) from None
         if opened is None:
@@ -423,6 +423,17 @@ CREATE TRIGGER IF NOT EXISTS memory_index_ad AFTER DELETE ON memory_index BEGIN
 END;
 """
 
+# What a project's memory.db may hold. The global index's own objects are in it
+# because a project whose .pm is the home ~/.pm shares one file with the index.
+_STORE_SCHEMA = StoreSchema(
+    _SCHEMA_SQL,
+    _FTS_SCHEMA_SQL,
+    _TRIGGER_SQL,
+    _GLOBAL_SCHEMA_SQL,
+    _GLOBAL_FTS_SQL,
+    _GLOBAL_TRIGGER_SQL,
+)
+
 
 # ─── MemoryStore ────────────────────────────────────
 
@@ -485,7 +496,7 @@ class MemoryStore:
             else:
                 db_path.parent.mkdir(parents=True, exist_ok=True)
                 try:
-                    opened = connect_store(db_path)
+                    opened = connect_store(db_path, schema=_STORE_SCHEMA)
                 except FileRefusedError as exc:
                     raise _store_refused(db_path, exc) from None
                 assert opened is not None  # create=True

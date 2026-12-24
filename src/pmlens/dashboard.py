@@ -7,6 +7,7 @@ from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
+from .ledger_errors import LedgerReadError
 from .models import TaskStatus, WorkflowStatus, WorkflowStepStatus
 from .storage import (
     load_decisions,
@@ -200,16 +201,33 @@ def render_portfolio_dashboard(format: str = "html") -> str:
         if not (pm_path / "project.yaml").exists():
             continue
 
-        project = load_project(pm_path)
-        tasks = load_tasks(pm_path)
+        try:
+            project = load_project(pm_path)
+            tasks = load_tasks(pm_path)
+            workflows = load_workflows(pm_path)
+            knowledge = load_knowledge(pm_path)
+        except LedgerReadError:
+            # One project's file (a symlink, broken YAML) must not hide the
+            # rest; pm_status on that project says what is wrong.
+            projects_data.append(
+                {
+                    "name": entry.name,
+                    "display_name": entry.name,
+                    "status": "unreadable",
+                    "path": entry.path,
+                    "tasks_total": 0,
+                    "tasks_done": 0,
+                    "tasks_blocked": 0,
+                    "progress_pct": 0,
+                    "active_workflows": 0,
+                    "knowledge_count": 0,
+                }
+            )
+            continue
         done = sum(1 for t in tasks if t.status == TaskStatus.DONE)
         blocked = sum(1 for t in tasks if t.status == TaskStatus.BLOCKED)
         total = len(tasks)
-
-        workflows = load_workflows(pm_path)
         active_wf = sum(1 for w in workflows if w.status == WorkflowStatus.ACTIVE)
-
-        knowledge = load_knowledge(pm_path)
 
         projects_data.append(
             {

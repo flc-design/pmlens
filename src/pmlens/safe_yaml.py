@@ -39,3 +39,21 @@ def safe_load(text: str) -> object:
         raise
     except Exception as exc:  # noqa: BLE001 - every constructor failure, whatever its type
         raise UnreadableValueError(type(exc).__name__) from None
+
+
+def compose(text: str) -> yaml.Node | None:
+    """The document's nodes, each scalar with its text as written, or None when empty.
+
+    For a file where the words matter more than YAML's types: ``safe_load``
+    reads ``0120`` as 80 and ``yes`` as True, and keeps only the last of two
+    equal keys.
+
+    Raises:
+        yaml.YAMLError: The text is not valid YAML.
+    """
+    try:
+        return yaml.compose(text, Loader=yaml.SafeLoader)
+    except yaml.YAMLError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - e.g. RecursionError on deep nesting
+        raise UnreadableValueError(type(exc).__name__) from None

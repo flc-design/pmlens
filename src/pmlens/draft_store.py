@@ -34,7 +34,7 @@ from typing import Literal
 
 from .memory import _apply_pragmas
 from .models import PmServerError
-from .safe_sqlite import connect_store, refusal_message
+from .safe_sqlite import StoreSchema, connect_store, refusal_message
 from .utils import FileRefusedError
 
 # Frozen enums. SQLite cannot ALTER a CHECK constraint and there is no
@@ -180,6 +180,11 @@ BEGIN
 END;
 """
 
+# What a draft database may hold: the review queue is only as safe as the rule
+# that nothing in the file rewrites a redacted column (PMSERV-279).
+# x_drafts has had one definition in every release (v0.10.0 on).
+_STORE_SCHEMA = StoreSchema(_SCHEMA_SQL, _TRIGGER_SQL, exact_tables=("x_drafts",))
+
 
 def _open_store(db_path: Path, *, create: bool) -> tuple[sqlite3.Connection, bool]:
     """Open the draft database, refusing a symlink at it or its sidecars (PMSERV-277).
@@ -189,10 +194,12 @@ def _open_store(db_path: Path, *, create: bool) -> tuple[sqlite3.Connection, boo
 
     Raises:
         PmServerError: The database (or a sidecar) is a symlink or not a
-            regular file, or it is missing when it may not be created.
+            regular file, holds a trigger, view, virtual table or generated
+            column pmlens did not create, or is missing when it may not be
+            created.
     """
     try:
-        opened = connect_store(db_path, create=create)
+        opened = connect_store(db_path, schema=_STORE_SCHEMA, create=create)
     except FileRefusedError as exc:
         raise PmServerError(refusal_message(db_path, exc)) from None
     if opened is None:

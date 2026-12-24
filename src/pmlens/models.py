@@ -1,9 +1,10 @@
 """Pydantic v2 data models for PM Lens."""
 
 import datetime as _dt
+import re
 from enum import StrEnum
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 # Ledger models that a whole-file rewrite round-trips (decisions.yaml,
 # knowledge.yaml) keep keys they do not know (PMSERV-218 / ADR-056). Under the
@@ -434,6 +435,34 @@ class DailyLog(BaseModel):
     entries: list[DailyLogEntry] = Field(default_factory=list)
 
 
+# The userinfo of every URL in the text: a transport prefix ("hg::https://…")
+# or a proxy that takes the URL as its path ("https://proxy/https://…") puts
+# one after another. Up to the last "@" of the authority, as git reads it.
+# It starts at "://" rather than at the scheme, so that a long run without a
+# URL (project.yaml comes with the repository) takes linear time.
+_URL_USERINFO_RE = re.compile(r"://([^/?#]*)@")
+# Schemes where the user name alone can be the credential (a GitHub token is
+# accepted as one) and is not needed to name the repository.
+_WEB_SCHEMES = ("http", "https", "ftp", "ftps")
+
+
+def strip_url_credentials(url: str) -> str:
+    """``url`` without the credentials in it (PMSERV-273).
+
+    For http(s) and ftp(s) the whole ``user:password@`` goes. For any other
+    scheme (``ssh://git@host/path``) only the password goes, since the user name
+    is part of how the repository is reached. A URL without credentials, the
+    scp form ``git@host:path`` and a local path come back unchanged.
+    """
+
+    def bare(match: re.Match[str]) -> str:
+        if url[max(0, match.start() - 5) : match.start()].lower().endswith(_WEB_SCHEMES):
+            return "://"
+        return f"://{match.group(1).partition(':')[0]}@"
+
+    return _URL_USERINFO_RE.sub(bare, url)
+
+
 class Project(BaseModel):
     """Root model for project.yaml."""
 
@@ -453,6 +482,16 @@ class Project(BaseModel):
     # defaulted (v1 read verify_commands from raw YAML; now formalized as fields).
     discipline: str = ""
     verify_commands: list[str] = Field(default_factory=list)
+
+    @field_validator("repository")
+    @classmethod
+    def _repository_without_credentials(cls, value: str | None) -> str | None:
+        """Drop credentials a project.yaml written before PMSERV-273 may still hold.
+
+        On the model, so that no tool's response carries them. The file keeps
+        them until the user removes them; pm_init and pm_status say so.
+        """
+        return strip_url_credentials(value) if value else value
 
 
 class RegistryEntry(BaseModel):

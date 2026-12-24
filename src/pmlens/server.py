@@ -77,7 +77,7 @@ from .models import (
 )
 from .outbox import default_outbox_db_path, get_outbox_store
 from .prompt_pack import run_prompt_pack, validate_prompt_pack_args
-from .redaction import load_redaction_config, redact
+from .redaction import RedactionConfigError, load_redaction_config, redact
 from .storage import (
     GLOBAL_PM_DIR,
     PM_GITIGNORE,
@@ -109,6 +109,7 @@ from .storage import (
     record_lineage_explanation,
     record_lineage_feedback,
     register_project,
+    saved_repository_has_credentials,
     unknown_decision_statuses,
     update_knowledge,
     update_task,
@@ -1056,6 +1057,9 @@ def pm_init(
     linked = _pm_symlink_warning(pm_path)
     if linked is not None:
         warnings.append(linked)
+    credentials = _repository_credentials_warning(pm_path)
+    if credentials is not None:
+        warnings.append(credentials)
     warnings.extend(posture_warnings)
     # What the file says now (unreadable, unknown value, …), once per code.
     reported = {w["code"] for w in warnings}
@@ -1219,9 +1223,9 @@ def _posture_unset_notice() -> dict:
     )
 
 
-# Entries in .pm pmlens writes; a symlink at any of them is refused on write
-# (PMSERV-277). The names are fixed, so listing them quotes nothing.
-_PM_WRITE_ENTRIES = (
+# Entries in .pm pmlens writes or reads; a symlink at any of them is refused
+# (PMSERV-277, PMSERV-278). The names are fixed, so listing them quotes nothing.
+_PM_ENTRIES = (
     PM_GITIGNORE,
     ".locks",
     "daily",
@@ -1240,13 +1244,15 @@ _PM_WRITE_ENTRIES = (
     "workflows.yaml",
     "milestones.yaml",
     "risks.yaml",
+    "tracks.yaml",
+    "redaction.yaml",
 )
 
 
 def _pm_symlink_warning(pm_path: Path) -> dict | None:
     """A warning naming the entries in .pm that are symlinks, or None."""
     linked = []
-    for name in _PM_WRITE_ENTRIES:
+    for name in _PM_ENTRIES:
         try:
             if (pm_path / name).is_symlink():
                 linked.append(name)
@@ -1258,12 +1264,31 @@ def _pm_symlink_warning(pm_path: Path) -> dict | None:
         level="warning",
         code="symlinks_in_pm_refused",
         message=(
-            "These entries in .pm are symlinks, and pmlens does not write through them: "
+            "These entries in .pm are symlinks, and pmlens does not follow them: "
             + ", ".join(linked)
         ),
         remediation=(
             "Replace each link with the real file or directory. To keep the data elsewhere or "
             "share it, make .pm itself the symlink instead."
+        ),
+    )
+
+
+def _repository_credentials_warning(pm_path: Path) -> dict | None:
+    """A warning when project.yaml itself still holds credentials, or None."""
+    if not saved_repository_has_credentials(pm_path):
+        return None
+    return _build_warning(
+        level="warning",
+        code="repository_credentials_in_project_yaml",
+        message=(
+            "The repository URL in .pm/project.yaml contains credentials (saved by an earlier "
+            "version of pmlens, or by hand). Tool responses leave them out, but the file still "
+            "has them."
+        ),
+        remediation=(
+            "Remove the user name and password from the URL in .pm/project.yaml by hand. If the "
+            "file was committed or shared, revoke them as well."
         ),
     )
 
@@ -1461,6 +1486,9 @@ def pm_status(project_path: str | None = None) -> dict:
     # section (or one newer than this server, or two files at different
     # versions) must be visible here or it stays unnoticed indefinitely.
     status_warnings.extend(rules_version_warnings(root))
+    credentials = _repository_credentials_warning(pm_path)
+    if credentials is not None:
+        status_warnings.append(credentials)
     diagnostics["server_template_version"] = TEMPLATE_VERSION
 
     # ADR-053: Claude Code also loads every ANCESTOR CLAUDE.md, so a PM Lens
@@ -4167,6 +4195,9 @@ def pm_redact_draft(draft_id: int, project_path: str | None = None) -> dict:
     the count-only report (never cleartext). After this, run the Layer-2
     semantic pass (/secret-scan + /privacy-check) on the redacted fields, then
     have the human review via pm_drafts_pending and publish manually.
+
+    A .pm/redaction.yaml that cannot be read is an error
+    (redaction_config_unreadable) and leaves the draft unredacted.
     """
     try:
         store = _get_draft_store(project_path)
@@ -4193,7 +4224,23 @@ def pm_redact_draft(draft_id: int, project_path: str | None = None) -> dict:
         body_segments = [str(body_segments)]
 
     pm_path = _get_pm_path(project_path)
-    config = load_redaction_config(pm_path)
+    try:
+        config = load_redaction_config(pm_path)
+    except RedactionConfigError as exc:
+        # The draft stays a draft: redacting without the user's deny list would
+        # put it in the review queue with the names they listed still in it.
+        return {
+            "status": "error",
+            "code": "redaction_config_unreadable",
+            "message": (
+                f"The draft was not redacted: .pm/redaction.yaml cannot be used ({exc}), so "
+                "its deny list would have been ignored. Its values are not shown here."
+            ),
+            "remediation": (
+                "Ask the user to fix .pm/redaction.yaml, then call pm_redact_draft again. "
+                "Do not show or publish this draft before that."
+            ),
+        }
     result = redact(
         row["hook"] or "",
         body_segments,
@@ -6491,8 +6538,13 @@ def pm_list() -> list:
         }
 
         if (pm_path / "project.yaml").exists():
-            project = load_project(pm_path)
-            tasks = load_tasks(pm_path)
+            try:
+                project = load_project(pm_path)
+                tasks = load_tasks(pm_path)
+            except LedgerReadError as exc:
+                # One project's file (a symlink, broken YAML) must not hide the rest.
+                projects.append({**info, "status": "unreadable", "error": str(exc)})
+                continue
             done = sum(1 for t in tasks if t.status == TaskStatus.DONE)
             info.update(
                 {

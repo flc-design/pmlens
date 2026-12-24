@@ -40,6 +40,39 @@
   seven days before the update, so fastmcp 4.2.7, filelock 4.3.3, pip 26.3.1
   and ruff 0.17.7 are not taken yet. The declared ranges in `pyproject.toml`
   are unchanged.
+- **Credentials in the git remote URL are not copied**: `pm_init` leaves them
+  out of `project.yaml` and of its response, and a `repository` saved with
+  credentials by an earlier version is shown without them. The file itself is
+  not changed: `pm_init` and `pm_status` return the warning
+  `repository_credentials_in_project_yaml` until you remove them by hand.
+  Revoke them if the file was committed or shared.
+- **A `.pm/redaction.yaml` that cannot be read stops the redaction**:
+  `pm_redact_draft` returns the error `redaction_config_unreadable`, which does
+  not quote the file, and leaves the draft unredacted. Before, the file's
+  `deny` list was ignored without a message. An `allow` or `deny` that is not a
+  list or has an empty or nested entry, a key given twice or misspelt, and a
+  symlinked file are refused too. Entries now count as they are written: an
+  unquoted `0120` used to be read as the number 80, and a date was dropped.
+- **Ledgers in `.pm` are read without following symlinks**, as they have been
+  written since 0.17.0. `project.yaml`, `tasks.yaml`, `decisions.yaml`,
+  `milestones.yaml`, `risks.yaml`, `knowledge.yaml`, `workflows.yaml`,
+  `tracks.yaml` and `daily/` must be regular files, UTF-8 and at most 64 MiB;
+  anything else gives an error that names the file and quotes nothing from it.
+  `pm_list` and the portfolio dashboard show a project whose files cannot be
+  read as `unreadable` instead of failing for every project. A symlinked `.pm`
+  itself keeps working, and is still the way to keep the data elsewhere or
+  share it.
+- **`memory.db` and the draft database are opened only when their schema is
+  pmlens's own**: a trigger, view or virtual table pmlens did not create, a
+  generated column in one of its tables, or another definition of the drafts
+  table is refused before anything is written, with an error that quotes
+  nothing from the file. Such objects could change
+  what pmlens stores or shows, the redacted text of a draft included. Databases
+  made by v0.3.3 to v0.18.1 open as before, and so do plain tables and indexes
+  you added; a trigger, view or virtual table you added has to be removed. The
+  connections also run with `trusted_schema` off and, on Python 3.12 or later,
+  in SQLite's defensive mode. Rows already in a database that came with a
+  repository are still shown, so treat them like any other text from it.
 
 ## [0.18.1] - 2026-11-11
 

@@ -14,7 +14,8 @@ Design constraints carried from the discovery cross-check (memory:192):
   versioned in-package copy of the regexes in
   ``~/.claude/skills/security-audit/patterns.md`` (lifted at author time — it
   needs independent maintenance, it is NOT linked at runtime). Per-project
-  overrides live in an optional ``.pm/redaction.yaml`` (``safe_load``).
+  overrides live in an optional ``.pm/redaction.yaml``; one that
+  cannot be read stops the redaction rather than being ignored.
 * **Count-only report (must-fix #6).** :class:`RedactionResult.report` records
   only counts/categories/per-field tallies — never the matched cleartext — so
   the report itself cannot become a second leak vector.
@@ -32,6 +33,8 @@ from pathlib import Path
 import yaml
 
 from . import safe_yaml
+from .models import PmServerError
+from .utils import FileRefusedError, read_file_in_dir
 
 # Severity is advisory metadata for the count-only report. "high" = credential/
 # secret-shaped (a real leak if posted); "medium" = identifying-but-not-secret
@@ -510,37 +513,116 @@ def redact(
     )
 
 
-def load_redaction_config(pm_path: Path) -> dict:
-    """Load optional per-project ``.pm/redaction.yaml`` (safe_load).
+# A redaction.yaml larger than this is not a list of names to scrub.
+_CONFIG_MAX_BYTES = 1024 * 1024
 
-    Returns ``{"allow": [...], "deny": [...]}`` with empty lists when the file
-    is absent or malformed. Never raises — a broken config must not block the
-    pipeline, and (fail-safe) a missing config simply means "in-package catalog
-    only". Both keys are coerced to lists of strings.
+
+class RedactionConfigError(PmServerError):
+    """``.pm/redaction.yaml`` exists but cannot be used; quotes nothing from it.
+
+    The file lists the names the user wants kept out of public posts, so its
+    values must not reach a message either.
+    """
+
+
+def _read_config_text(pm_path: Path) -> str | None:
+    """The text of ``.pm/redaction.yaml``, or None when there is no such file."""
+    try:
+        # .pm itself may be a symlink; the file in it may not.
+        raw = read_file_in_dir(pm_path.resolve(), "redaction.yaml", _CONFIG_MAX_BYTES)
+    except FileRefusedError as exc:
+        raise RedactionConfigError(str(exc)) from None
+    except (OSError, RuntimeError):  # a link loop on the way to .pm
+        raise RedactionConfigError("the .pm directory could not be opened") from None
+    if raw is None:
+        return None
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        raise RedactionConfigError("the file is not UTF-8 text") from None
+
+
+_NULL_TAG = "tag:yaml.org,2002:null"
+_CONFIG_KEYS = frozenset({"allow", "deny", "scrub_internal_ids"})
+# How YAML 1.1 and people write "no"; anything else turns the scrub on.
+_OFF_WORDS = frozenset({"", "~", "null", "false", "no", "off", "0"})
+
+
+def _config_nodes(text: str) -> dict[str, yaml.Node]:
+    """The value node of each key, refusing what would be ignored silently.
+
+    ``safe_load`` keeps the last of two ``deny`` lists, and a misspelt key is
+    a deny list nobody reads.
+    """
+    try:
+        root = safe_yaml.compose(text)
+    except yaml.YAMLError as exc:
+        from .lineage import error_summary  # lineage imports this module
+
+        raise RedactionConfigError(error_summary(exc)) from None
+    if root is None or root.tag == _NULL_TAG:
+        return {}
+    if not isinstance(root, yaml.MappingNode):
+        raise RedactionConfigError("the document is not a mapping")
+    nodes: dict[str, yaml.Node] = {}
+    for key, value in root.value:
+        if not isinstance(key, yaml.ScalarNode) or key.value not in _CONFIG_KEYS:
+            raise RedactionConfigError(
+                f"line {key.start_mark.line + 1} has a key other than allow, deny and "
+                "scrub_internal_ids"
+            )
+        if key.value in nodes:
+            raise RedactionConfigError(f"{key.value!r} is given twice")
+        nodes[key.value] = value
+    return nodes
+
+
+def _config_list(nodes: dict[str, yaml.Node], key: str) -> list[str]:
+    """The entries of ``key``, each as it is written in the file.
+
+    Not as YAML types them: an unquoted ``0120`` would become 80 and a date or
+    ``yes`` something else again, and what the user meant would stay in the
+    draft. An empty or nested entry is refused rather than dropped.
+    """
+    node = nodes.get(key)
+    if node is None or node.tag == _NULL_TAG:
+        return []
+    if not isinstance(node, yaml.SequenceNode):
+        raise RedactionConfigError(f"{key!r} is not a list")
+    for index, entry in enumerate(node.value, 1):
+        if not isinstance(entry, yaml.ScalarNode) or entry.tag == _NULL_TAG:
+            raise RedactionConfigError(
+                f"entry {index} of {key!r} is not text; put the value in quotes"
+            )
+    return [entry.value for entry in node.value]
+
+
+def load_redaction_config(pm_path: Path) -> dict:
+    """Load optional per-project ``.pm/redaction.yaml``.
+
+    Returns ``{"allow": [...], "deny": [...], "scrub_internal_ids": bool}``,
+    empty when the file is absent or empty ("in-package catalog only"). A file
+    that is there but cannot be used is an error, never an empty config: the
+    deny list in it would be ignored without anyone noticing (PMSERV-274).
 
     Tip: add identifiers the in-package catalog cannot infer — e.g. your GitHub
     username / handle (which can hide inside URLs like github.com/<user>) — to
     ``deny`` so they are scrubbed from drafts.
+
+    Raises:
+        RedactionConfigError: The file is not valid YAML, is not a mapping, has
+            an ``allow`` / ``deny`` that is not a list of single values, a key
+            twice or one pmlens does not know, or is a symlink, not a regular
+            file, not UTF-8 or too large.
     """
-    config_path = Path(pm_path) / "redaction.yaml"
-    if not config_path.exists():
-        return {"allow": [], "deny": [], "scrub_internal_ids": False}
-    try:
-        raw = safe_yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
-    except (yaml.YAMLError, OSError):
-        return {"allow": [], "deny": [], "scrub_internal_ids": False}
-    if not isinstance(raw, dict):
-        return {"allow": [], "deny": [], "scrub_internal_ids": False}
-
-    def _as_str_list(value: object) -> list[str]:
-        if not isinstance(value, list):
-            return []
-        return [str(v) for v in value if isinstance(v, (str, int, float))]
-
+    text = _read_config_text(Path(pm_path))
+    nodes = {} if text is None else _config_nodes(text)
+    scrub_ids = nodes.get("scrub_internal_ids")
     return {
-        "allow": _as_str_list(raw.get("allow")),
-        "deny": _as_str_list(raw.get("deny")),
-        "scrub_internal_ids": bool(raw.get("scrub_internal_ids", False)),
+        "allow": _config_list(nodes, "allow"),
+        "deny": _config_list(nodes, "deny"),
+        "scrub_internal_ids": scrub_ids is not None
+        and not (isinstance(scrub_ids, yaml.ScalarNode) and scrub_ids.value.lower() in _OFF_WORDS),
     }
 
 

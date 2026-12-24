@@ -24,6 +24,7 @@ import yaml
 
 from pmlens.redaction import (
     _PATTERNS,
+    RedactionConfigError,
     _substitute,
     load_redaction_config,
     redact,
@@ -197,16 +198,84 @@ def test_load_redaction_config_reads_lists(tmp_path: Path) -> None:
     assert cfg["deny"] == ["secrethandle"]
 
 
-def test_load_redaction_config_malformed_returns_empty(tmp_path: Path) -> None:
-    (tmp_path / "redaction.yaml").write_text("::: not valid yaml :::\n  - [", encoding="utf-8")
+@pytest.mark.parametrize("text", ["", "# only a comment\n", "allow:\ndeny:\n", "deny: []\n"])
+def test_load_redaction_config_empty_file_or_keys(tmp_path: Path, text: str) -> None:
+    (tmp_path / "redaction.yaml").write_text(text, encoding="utf-8")
     cfg = load_redaction_config(tmp_path)
     assert cfg == {"allow": [], "deny": [], "scrub_internal_ids": False}
 
 
-def test_load_redaction_config_non_dict_returns_empty(tmp_path: Path) -> None:
-    (tmp_path / "redaction.yaml").write_text("- just\n- a\n- list\n", encoding="utf-8")
-    cfg = load_redaction_config(tmp_path)
-    assert cfg == {"allow": [], "deny": [], "scrub_internal_ids": False}
+# A name the user wants kept out of posts; it must not appear in a message.
+_HANDLE = "sekrethandle"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"deny:\n  - {_HANDLE}\n  - [",  # not YAML
+        f"deny:\n\t- {_HANDLE}\n",  # a tab indent
+        f"- {_HANDLE}\n",  # not a mapping
+        f"deny: {_HANDLE}\n",  # not a list
+        f"deny:\n  {_HANDLE}: x\n",  # a mapping instead of a list
+        f"deny:\n  - name: {_HANDLE}\n",  # entries that would be dropped
+        f"deny:\n  - {_HANDLE}\n  - ~\n",
+        f"deny:\n  - {_HANDLE}\n  -\n",
+        f"deny: [{_HANDLE}]\ndeny: [other]\n",  # YAML keeps the last one only
+        f"Deny: [{_HANDLE}]\n",
+        f"{_HANDLE}: [x]\n",
+        f"allow: {_HANDLE}\n",
+    ],
+)
+def test_load_redaction_config_unusable_file_is_an_error_without_its_values(
+    tmp_path: Path, text: str
+) -> None:
+    (tmp_path / "redaction.yaml").write_text(text, encoding="utf-8")
+    with pytest.raises(RedactionConfigError) as info:
+        load_redaction_config(tmp_path)
+    assert _HANDLE not in str(info.value)
+    assert info.value.__cause__ is None
+
+
+def test_load_redaction_config_keeps_entries_as_they_are_written(tmp_path: Path) -> None:
+    """YAML would read these as 21121099, 1.1, 750, True and a date."""
+    written = ["0120444113", "1.10", "12:30", "yes", "2026-01-01", "0x1F"]
+    text = "deny:\n" + "".join(f"  - {entry}\n" for entry in written)
+    (tmp_path / "redaction.yaml").write_text(text, encoding="utf-8")
+    assert load_redaction_config(tmp_path)["deny"] == written
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [("true", True), ("yes", True), ("1", True), ("false", False), ("No", False), ("", False)],
+)
+def test_load_redaction_config_scrub_internal_ids_values(
+    tmp_path: Path, value: str, expected: bool
+) -> None:
+    (tmp_path / "redaction.yaml").write_text(f"scrub_internal_ids: {value}\n", encoding="utf-8")
+    assert load_redaction_config(tmp_path)["scrub_internal_ids"] is expected
+
+
+def test_load_redaction_config_refuses_what_is_not_a_plain_utf8_file(tmp_path: Path) -> None:
+    config = tmp_path / "redaction.yaml"
+    config.write_bytes(b"deny:\n  - \xff\xfe\n")
+    with pytest.raises(RedactionConfigError, match="UTF-8"):
+        load_redaction_config(tmp_path)
+    config.unlink()
+    config.symlink_to(tmp_path / "elsewhere.yaml")  # dangling
+    with pytest.raises(RedactionConfigError, match="symlink"):
+        load_redaction_config(tmp_path)
+    config.unlink()
+    config.mkdir()
+    with pytest.raises(RedactionConfigError, match="not a regular file"):
+        load_redaction_config(tmp_path)
+
+
+def test_load_redaction_config_through_a_symlinked_pm(tmp_path: Path) -> None:
+    real = tmp_path / "real"
+    real.mkdir()
+    (real / "redaction.yaml").write_text("deny: [handle, 12345]\n", encoding="utf-8")
+    (tmp_path / ".pm").symlink_to(real, target_is_directory=True)
+    assert load_redaction_config(tmp_path / ".pm")["deny"] == ["handle", "12345"]
 
 
 # ─── catalog v2 additions (PMSERV-121) ──────────────
