@@ -2,77 +2,50 @@
 
 ## [Unreleased]
 
+## [0.18.2] - 2026-12-24
+
 ### Security
 
-- **Locks: fastmcp 4.1.6 and seven other updates**: `uv.lock` and
-  `requirements.lock` move fastmcp from 4.0.10 to 4.1.6. The locked 4.0.10 was
-  in the range of two FastMCP advisories published on 2026-10-23
-  (GHSA-7xgj-8392-5q4r and GHSA-vqqp-x5qm-5qp4, both fixed in 4.1.2). pmlens
-  uses neither of the affected features (component authorization after a
-  transform, and OAuth in the MCP client wrappers), and an install with pipx or
-  uvx already resolved a fixed release; the locks are what the hash-verified
-  install and CI use. Also updated: pydantic 2.14.3, click 8.5.1, tomlkit
-  0.15.2, filelock 4.2.9 and, for development, pytest 9.2.0, ruff 0.17.4 and
-  pip-tools 7.6.2, with the releases they require (mcp 2.3.0, pydantic-core
-  2.50.4, beartype 0.23.1, openapi-pydantic 0.6.0). fastmcp 4.1 adds certifi
-  and no longer depends on keyring, so keyring and ten packages only it needed
-  leave the locks. The declared ranges in `pyproject.toml` are unchanged.
-- **Locks: dnspython 2.9.2 and opentelemetry-api 1.45.2**: both locked
-  versions were in the range of an advisory published on 2026-11-13. dnspython
-  2.9.0 could be made to use excessive memory and CPU by a crafted WKS record
-  in a zone file (GHSA-vvf4-9x63-8xvv, fixed in 2.9.2), and opentelemetry-api
-  1.45.1 parsed a crafted `traceparent` value in quadratic time
-  (GHSA-mf5v-w3w3-f6cg, fixed in 1.45.2). pmlens imports neither package:
-  dnspython comes with email-validator and opentelemetry-api with fastmcp and
-  mcp, and pmlens parses no zone files. An install with pipx or uvx already
-  resolved the fixed releases; the locks are what the hash-verified install and
-  CI use. No other locked version changes, and the declared ranges in
-  `pyproject.toml` are unchanged.
-- **Locks: filelock 4.3.2, fastmcp 4.2.6 and nine other updates**: the locked
-  filelock 4.2.9 was in the range of 30 advisories published on 2026-12-04
-  (5 medium, 25 low, all fixed in 4.3.0). The medium ones concern
-  `ReadWriteLock`, async locks and soft locks on Windows; pmlens uses
-  `FileLock` only, but filelock is a direct dependency. Also updated:
-  fastmcp and fastmcp-slim 4.2.6, pydantic 2.14.4 (pydantic-core 2.50.5),
-  pyyaml 6.0.4, tomlkit 0.15.3, uncalled-for 0.6.4 and, for development,
-  pip 26.3, pip-tools 7.7.0 and ruff 0.17.6. fastmcp 4.2 no longer depends on
-  authlib, so it leaves the locks. Each new version was published at least
-  seven days before the update, so fastmcp 4.2.7, filelock 4.3.3, pip 26.3.1
-  and ruff 0.17.7 are not taken yet. The declared ranges in `pyproject.toml`
-  are unchanged.
 - **Credentials in the git remote URL are not copied**: `pm_init` leaves them
   out of `project.yaml` and of its response, and a `repository` saved with
   credentials by an earlier version is shown without them. The file itself is
-  not changed: `pm_init` and `pm_status` return the warning
-  `repository_credentials_in_project_yaml` until you remove them by hand.
-  Revoke them if the file was committed or shared.
-- **A `.pm/redaction.yaml` that cannot be read stops the redaction**:
-  `pm_redact_draft` returns the error `redaction_config_unreadable`, which does
-  not quote the file, and leaves the draft unredacted. Before, the file's
-  `deny` list was ignored without a message. An `allow` or `deny` that is not a
-  list or has an empty or nested entry, a key given twice or misspelt, and a
-  symlinked file are refused too. Entries now count as they are written: an
-  unquoted `0120` used to be read as the number 80, and a date was dropped.
+  not changed: while it holds a password, or a user name that looks like a
+  token, `pm_init` and `pm_status` return the warning
+  `repository_credentials_in_project_yaml`. Remove them by hand, and revoke
+  them if the file was committed or shared. A plain user name, as in the clone
+  URLs of Azure DevOps and Bitbucket, is left out without a warning.
+- **A `.pm/redaction.yaml` that cannot be used stops the redaction**:
+  `pm_redact_draft` returns the error `redaction_config_unreadable`, which
+  gives the reason without quoting the file, and leaves the draft unredacted.
+  Before, a file that was not valid YAML and a `deny` that was not a list were
+  ignored without a message. Some files that used to work are refused too: a
+  symlink, an empty or nested entry, a key given twice, and any key other than
+  `allow`, `deny` and `scrub_internal_ids`. Entries count as they are written:
+  an unquoted `0120` used to be read as the number 80, and a date was dropped.
+  `scrub_internal_ids: "false"`, in quotes, now leaves that scrub off; it used
+  to turn it on.
 - **Ledgers in `.pm` are read without following symlinks**, as they have been
   written since 0.17.0. `project.yaml`, `tasks.yaml`, `decisions.yaml`,
   `milestones.yaml`, `risks.yaml`, `knowledge.yaml`, `workflows.yaml`,
   `tracks.yaml` and `daily/` must be regular files, UTF-8 and at most 64 MiB;
-  anything else gives an error that names the file and quotes nothing from it.
-  `pm_list` and the portfolio dashboard show a project whose files cannot be
-  read as `unreadable` instead of failing for every project. A symlinked `.pm`
-  itself keeps working, and is still the way to keep the data elsewhere or
-  share it.
+  anything else gives an error that names the file and the reason and quotes
+  nothing from it. `pm_list` (which reads `project.yaml` and `tasks.yaml`) and
+  the portfolio dashboard (also `workflows.yaml` and `knowledge.yaml`) show a
+  project as `unreadable` when one of these files cannot be read, instead of
+  failing for every project. A symlinked `.pm` itself keeps working, and is
+  still the way to keep the data elsewhere or share it.
 - **`memory.db` and the draft database are opened only when their schema is
   pmlens's own**: a trigger, view or virtual table pmlens did not create, a
   generated column in one of its tables, or another definition of the drafts
-  table is refused before anything is written, with an error that quotes
-  nothing from the file. Such objects could change
-  what pmlens stores or shows, the redacted text of a draft included. Databases
-  made by v0.3.3 to v0.18.1 open as before, and so do plain tables and indexes
-  you added; a trigger, view or virtual table you added has to be removed. The
-  connections also run with `trusted_schema` off and, on Python 3.12 or later,
-  in SQLite's defensive mode. Rows already in a database that came with a
-  repository are still shown, so treat them like any other text from it.
+  table (a column added to it, for example) is refused before anything is
+  written, with an error that quotes nothing from the file. Such objects could
+  change what pmlens stores or shows, the redacted text of a draft included.
+  Databases made by v0.3.3 to v0.18.1 open as before, and so do plain tables
+  and indexes you added; a trigger, view or virtual table you added has to be
+  removed. The connections also run with `trusted_schema` off and, on Python
+  3.12 or later, in SQLite's defensive mode. Rows already in a database that
+  came with a repository are still shown, so treat them like any other text
+  from it.
 - **A draft's hashtags are redacted too**: `pm_redact_draft` scrubbed the hook
   and the body but not the hashtags, and `pm_drafts_pending` showed those as
   given. They now go through the same patterns and the `allow` / `deny` lists,
@@ -87,17 +60,41 @@
   does not end up in `project.yaml`. This includes a `README.md` that links to
   another file of the project: write the description in `.pm/project.yaml` by
   hand. A deeply nested `package.json` no longer makes `pm_init` fail, and a
-  TOML file with names of thousands of dotted parts is skipped instead of taking
-  gigabytes of memory.
+  TOML file with names of thousands of dotted parts is skipped instead of
+  taking gigabytes of memory.
 - **One project's name can no longer stop `pm_list`**: JSON and YAML can hold
   half of a surrogate pair, as in an emoji cut in two, and a tool response
   cannot. In the name of one project it made `pm_list` fail for every project.
   `pm_init` now counts such a value in `package.json` as missing. In the YAML
   files pmlens reads, two halves become the character they stand for and a
   single one becomes U+FFFD.
+- **Dependency locks**: `uv.lock` and `requirements.lock`, which the
+  hash-verified install and CI use, held versions in the range of 34 published
+  advisories. They now hold fixed ones: fastmcp 4.2.6 (GHSA-7xgj-8392-5q4r and
+  GHSA-vqqp-x5qm-5qp4, fixed in 4.1.2), filelock 4.3.2 (30 advisories, 5 medium
+  and 25 low, fixed in 4.3.0), dnspython 2.9.2 (GHSA-vvf4-9x63-8xvv) and
+  opentelemetry-api 1.45.2 (GHSA-mf5v-w3w3-f6cg). pmlens uses neither of the
+  affected fastmcp features (component authorization after a transform, and
+  OAuth in the MCP client wrappers) and imports neither dnspython nor
+  opentelemetry-api. Of filelock it uses `FileLock` only; the medium advisories
+  concern `ReadWriteLock`, async locks and soft locks on Windows. The declared
+  ranges in `pyproject.toml` are unchanged and allow the fixed releases: a new
+  install with pipx or uvx takes them, and `pipx reinstall pmlens` updates an
+  existing one. Also updated in the locks: beartype 0.23.1, click 8.5.1, mcp
+  2.3.0, openapi-pydantic 0.6.0, pydantic 2.14.4, pyyaml 6.0.4, tomlkit 0.15.3,
+  uncalled-for 0.6.4 and, for development, pip 26.3, pip-tools 7.7.0, pytest
+  9.2.0 and ruff 0.17.6. certifi is new; authlib, keyring and ten packages only
+  keyring needed are gone.
 
 ### Fixed
 
+- **One folder without permission no longer stops the other projects**: when
+  the `.pm` of one registered project could not be opened, `pm_list`, the
+  portfolio dashboard and `pm_cleanup` failed for all of them, and so did
+  `pm_discover` when it came across such a folder. The list and the dashboard
+  now show that project as `unreadable`, `pm_cleanup` leaves it registered and
+  `pm_discover` skips it. (On Python 3.14 there was no error, but `pm_cleanup`
+  removed the project from the registry.)
 - **`pm_session_summary` and a closed `.git`**: saving failed with a permission
   error when `.git` was a symlink into a directory the user may not open. The
   summary is now saved without a branch.
