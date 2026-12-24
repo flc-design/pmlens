@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **What pmlens puts into your project is also under 0BSD**: the PM Lens
+  section of `CLAUDE.md` / `AGENTS.md`, the text pmlens supplies in `.pm/`, the
+  pmlens parts of dashboards and prompt packs, and the files in
+  `src/pmlens/templates/` can be used without attribution, whichever version
+  wrote them. You may choose either license; the rest of pmlens stays under the
+  MIT License only. The README's License section lists what is covered, and
+  `LICENSES/0BSD.txt` ships in the wheel, the source archive and the `.mcpb`
+  bundle.
+
 ### Security
 
 - **Locks: fastmcp 4.1.6 and seven other updates**: `uv.lock` and

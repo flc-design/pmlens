@@ -1021,4 +1021,15 @@ All trademarks are the property of their respective owners.
 
 ## License
 
-MIT — Shinichi Nakazato / FLC design Co., Ltd.
+pmlens is under the [MIT License](https://github.com/flc-design/pmlens/blob/main/LICENSE) — Shinichi Nakazato / FLC design Co., Ltd.
+
+**What pmlens puts into your project is also under 0BSD**, and you may choose either license. With 0BSD you do not have to carry a pmlens copyright notice in your own repository: the [BSD Zero Clause License](https://github.com/flc-design/pmlens/blob/main/LICENSES/0BSD.txt) lets you use, change and share these for any purpose, without attribution:
+
+- the PM Lens section in `CLAUDE.md` and `AGENTS.md`
+- the text pmlens itself supplies in the files it creates under `.pm/`, such as file headers, `.pm/.gitignore` and workflow steps
+- the parts of generated dashboards and prompt packs that come from pmlens
+- the files in `src/pmlens/templates/`, for example when you copy a workflow template to change it
+
+This applies whichever version wrote them, including releases published as `pm-server`. Contributions to these texts and templates are accepted under both licenses.
+
+What you record — tasks, decisions, notes, memories — is yours, and we claim no rights in it. The project dashboard loads [Chart.js](https://www.chartjs.org/) from a CDN; Chart.js is not part of pmlens and has its own license (MIT).

@@ -12,7 +12,8 @@ launch time. That means the bundle MUST include:
   * ``pyproject.toml``      — declares runtime dependencies
   * ``src/pmlens/`` …    — the actual Python package (no ``__pycache__``)
   * ``.mcpbignore``         — exclusion rules
-  * ``README.md`` / ``LICENSE`` — user-facing metadata
+  * ``README.md`` / ``LICENSE`` / ``LICENSES/0BSD.txt`` — user-facing metadata;
+    ``license-files`` in ``pyproject.toml`` names both license files
 
 This script validates the manifest against the v0.4 schema (the previous
 ``server.uv = {package, command, args}`` shape was an unreleased preview —
@@ -172,6 +173,7 @@ def build_bundle(version: str) -> Path:
         MANIFEST_PATH,
         REPO_ROOT / "README.md",
         REPO_ROOT / "LICENSE",
+        REPO_ROOT / "LICENSES" / "0BSD.txt",
         PYPROJECT_PATH,
         MCPBIGNORE_PATH,
     ]
