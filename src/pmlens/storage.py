@@ -83,7 +83,7 @@ from .models import (
     WorkflowNotFoundError,
     WorkflowStep,
     WorkflowTemplate,
-    strip_url_credentials,
+    has_url_credentials,
 )
 from .utils import (
     FileRefusedError,
@@ -243,13 +243,18 @@ def _load_yaml(path: Path, *, root: Path | None = None) -> dict | list | None:
         parts,
         "/".join(parts),
         _LEDGER_MAX_BYTES,
-        refused="pmlens does not follow symlinks inside .pm (to move or share the data, make "
-        ".pm itself the symlink)",
+        symlink_note="pmlens does not follow symlinks inside .pm (to move or share the data, "
+        "make .pm itself the symlink)",
     )
 
 
 def _read_contained_yaml(
-    directory: Path, name: str | Sequence[str], file: str, max_bytes: int, *, refused: str
+    directory: Path,
+    name: str | Sequence[str],
+    file: str,
+    max_bytes: int,
+    *,
+    symlink_note: str,
 ) -> dict | list | None:
     """Parse a YAML file below ``directory``, or None when there is no such file.
 
@@ -261,7 +266,8 @@ def _read_contained_yaml(
         name: The file name, or its path below ``directory`` as parts.
         file: The name to use in messages.
         max_bytes: The largest file accepted.
-        refused: What a message says after the reason for refusing the file.
+        symlink_note: What a message adds when the reason for refusing the file
+            is a symlink.
 
     Raises:
         LedgerReadError: The file exists but is a symlink (or a directory on the
@@ -271,7 +277,9 @@ def _read_contained_yaml(
     try:
         raw = read_file_in_dir(directory, name, max_bytes)
     except FileRefusedError as exc:
-        summary = f"{exc}; {refused}"
+        summary = str(exc)
+        if "symlink" in summary:
+            summary += f"; {symlink_note}"
         raise LedgerReadError(f"{file}: {summary}", summary) from None
     if raw is None:
         return None
@@ -632,6 +640,24 @@ def _reject_duplicate_id(existing_ids: Iterable[str], new_id: str, ledger: str) 
 # ─── Project ─────────────────────────────────────────
 
 
+def has_project_file(pm_path: Path) -> bool:
+    """Whether ``.pm`` holds a project.yaml, for the tools that look at every project.
+
+    Also True when that cannot be told, for example without permission to enter
+    ``.pm`` or on a network drive that fails: loading it then says why
+    (:class:`LedgerReadError`). In that case ``Path.exists`` raises up to Python
+    3.13 and answers False from 3.14 on.
+    """
+    try:
+        (pm_path / "project.yaml").stat()
+    except OSError as exc:
+        # Not there, below a file, or behind a link that leads to itself.
+        return exc.errno not in {errno.ENOENT, errno.ENOTDIR, errno.ELOOP}
+    except ValueError:  # a null character in the path
+        return False
+    return True
+
+
 def load_project(pm_path: Path) -> Project:
     """Load project.yaml. Returns default Project if file doesn't exist."""
     data = _load_yaml(pm_path / "project.yaml", root=pm_path)
@@ -644,10 +670,11 @@ def saved_repository_has_credentials(pm_path: Path) -> bool:
     """Whether ``repository`` in project.yaml itself still holds credentials.
 
     :class:`Project` leaves them out of what it loads, so only the file shows it.
+    A user name alone does not count (:func:`models.has_url_credentials`).
     """
     data = _load_yaml(pm_path / "project.yaml", root=pm_path)
     url = data.get("repository") if isinstance(data, dict) else None
-    return isinstance(url, str) and strip_url_credentials(url) != url
+    return isinstance(url, str) and has_url_credentials(url)
 
 
 def _save_project(pm_path: Path, project: Project) -> None:
@@ -2438,7 +2465,7 @@ def _read_template(directory: Path, name: str, file: str) -> dict | list | None:
         LedgerReadError: As :func:`_read_contained_yaml`.
     """
     return _read_contained_yaml(
-        directory, f"{name}.yaml", file, _TEMPLATE_MAX_BYTES, refused="it is not read"
+        directory, f"{name}.yaml", file, _TEMPLATE_MAX_BYTES, symlink_note="it is not read"
     )
 
 

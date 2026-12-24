@@ -1,6 +1,9 @@
 """Tests for YAML storage layer."""
 
 import datetime as _dt
+import errno
+import os
+from pathlib import Path
 
 import pytest
 
@@ -29,6 +32,7 @@ from pmlens.storage import (
     add_milestone,
     add_risk,
     add_task,
+    has_project_file,
     init_pm_directory,
     load_daily_log,
     load_decisions,
@@ -449,3 +453,19 @@ class TestExpandedSize:
         loop: list = []
         loop.append(loop)
         assert _expanded_size({"loop": loop}, 1000) < 1000
+
+
+class TestHasProjectFile:
+    # EINVAL is what Python makes of most Windows errors, a network that cannot be
+    # reached among them.
+    @pytest.mark.parametrize("code", [errno.EACCES, errno.EIO, errno.ETIMEDOUT, errno.EINVAL])
+    def test_true_when_it_cannot_be_told(self, tmp_path, monkeypatch, code):
+        """pm_cleanup would otherwise drop a project on a network drive that fails."""
+
+        def fail(self, **kwargs):
+            raise OSError(code, os.strerror(code))
+
+        with monkeypatch.context() as patched:
+            patched.setattr(Path, "stat", fail)
+            answer = has_project_file(tmp_path)
+        assert answer is True

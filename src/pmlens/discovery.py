@@ -375,7 +375,8 @@ def scan_projects(
         depth = 0 if rel == Path(".") else len(rel.parts)
 
         pm_subdir = current_path / ".pm"
-        if ".pm" in dirnames and (pm_subdir / "project.yaml").exists():
+        # os.path.exists: False, not an error, for a .pm that may not be entered.
+        if ".pm" in dirnames and os.path.exists(pm_subdir / "project.yaml"):
             is_global = False
             if global_pm is not None:
                 try:

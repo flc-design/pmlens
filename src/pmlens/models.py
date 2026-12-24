@@ -444,6 +444,15 @@ _URL_USERINFO_RE = re.compile(r"://([^/?#]*)@")
 # Schemes where the user name alone can be the credential (a GitHub token is
 # accepted as one) and is not needed to name the repository.
 _WEB_SCHEMES = ("http", "https", "ftp", "ftps")
+# A token in the place of the user name. Those of GitHub, Azure DevOps and Gitea
+# hold 36 or more letters and digits in a row, the name of a user or a team
+# hardly 30. Those of GitLab are shorter and start with glpat-.
+_TOKEN_RE = re.compile(r"^glpat-|[A-Za-z0-9]{30}")
+
+
+def _has_web_scheme(url: str, at: int) -> bool:
+    """Whether the ``://`` at position ``at`` follows one of ``_WEB_SCHEMES``."""
+    return url[max(0, at - 5) : at].lower().endswith(_WEB_SCHEMES)
 
 
 def strip_url_credentials(url: str) -> str:
@@ -456,11 +465,25 @@ def strip_url_credentials(url: str) -> str:
     """
 
     def bare(match: re.Match[str]) -> str:
-        if url[max(0, match.start() - 5) : match.start()].lower().endswith(_WEB_SCHEMES):
+        if _has_web_scheme(url, match.start()):
             return "://"
         return f"://{match.group(1).partition(':')[0]}@"
 
     return _URL_USERINFO_RE.sub(bare, url)
+
+
+def has_url_credentials(url: str) -> bool:
+    """Whether ``url`` holds something to revoke: a password, or a token.
+
+    An http(s) user name without a password is usually just a name, as in the
+    clone URLs of Azure DevOps and Bitbucket. It counts only when it looks like
+    a token; :func:`strip_url_credentials` leaves it out either way.
+    """
+    for match in _URL_USERINFO_RE.finditer(url):
+        user, _, password = match.group(1).partition(":")
+        if password or (_has_web_scheme(url, match.start()) and _TOKEN_RE.search(user)):
+            return True
+    return False
 
 
 class Project(BaseModel):

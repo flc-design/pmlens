@@ -579,6 +579,18 @@ class TestReadFileInDir:
         with pytest.raises(FileRefusedError, match="larger than 100 bytes"):
             read_file_in_dir(tmp_path, "big.yaml", 100)
 
+    @pytest.mark.skipif(
+        not hasattr(os, "geteuid") or os.geteuid() == 0, reason="permission bits do not bind root"
+    )
+    def test_says_why_a_file_could_not_be_opened(self, tmp_path):
+        from pmlens.utils import FileRefusedError, read_file_in_dir
+
+        (tmp_path / "a.yaml").write_bytes(b"x")
+        (tmp_path / "a.yaml").chmod(0)
+        with pytest.raises(FileRefusedError) as refused:
+            read_file_in_dir(tmp_path, "a.yaml", 100)
+        assert str(refused.value) == "the file could not be opened (Permission denied)"
+
 
 class TestWriteFileInDir:
     def test_creates_the_directory_and_writes(self, tmp_path):

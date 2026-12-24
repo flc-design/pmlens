@@ -108,6 +108,11 @@ def _no_dir_fd() -> bool:
     return not (os.open in os.supports_dir_fd and hasattr(os, "O_DIRECTORY") and _NOFOLLOW)
 
 
+def _os_reason(exc: OSError) -> str:
+    """The system's words for the error, without the path ``str(exc)`` adds."""
+    return os.strerror(exc.errno) if exc.errno else type(exc).__name__
+
+
 def _open_dir_nofollow(path: Path | str, dir_fd: int | None = None) -> int | None:
     """Open a directory without following a symlink at its last component.
 
@@ -131,8 +136,7 @@ def _open_dir_nofollow(path: Path | str, dir_fd: int | None = None) -> int | Non
     except OSError as exc:
         if exc.errno in {errno.ELOOP, errno.ENOTDIR, errno.EMLINK}:
             raise FileRefusedError("a symlink or not a directory") from None
-        reason = os.strerror(exc.errno) if exc.errno else type(exc).__name__
-        raise FileRefusedError(f"the directory could not be opened ({reason})") from None
+        raise FileRefusedError(f"the directory could not be opened ({_os_reason(exc)})") from None
 
 
 def read_file_in_dir(directory: Path, name: str | Sequence[str], max_bytes: int) -> bytes | None:
@@ -173,18 +177,18 @@ def read_file_in_dir(directory: Path, name: str | Sequence[str], max_bytes: int)
     )
     if _no_dir_fd():
         path = directory
-        for part in parts:
-            path = path / part
-            if path.is_symlink():
-                raise FileRefusedError("a symlink")
-        if directory.is_symlink():
-            raise FileRefusedError("a symlink")
         try:
+            for part in parts:
+                path = path / part
+                if path.is_symlink():
+                    raise FileRefusedError("a symlink")
+            if directory.is_symlink():
+                raise FileRefusedError("a symlink")
             fd = os.open(path, flags)
         except FileNotFoundError:
             return None
-        except OSError:
-            raise FileRefusedError("the file could not be opened") from None
+        except OSError as exc:
+            raise FileRefusedError(f"the file could not be opened ({_os_reason(exc)})") from None
     else:
         dir_fd = _open_dir_nofollow(directory)
         if dir_fd is None:
@@ -203,7 +207,9 @@ def read_file_in_dir(directory: Path, name: str | Sequence[str], max_bytes: int)
             except OSError as exc:
                 if exc.errno in {errno.ELOOP, errno.EMLINK}:
                     raise FileRefusedError("a symlink") from None
-                raise FileRefusedError("the file could not be opened") from None
+                raise FileRefusedError(
+                    f"the file could not be opened ({_os_reason(exc)})"
+                ) from None
         finally:
             if dir_fd is not None:
                 os.close(dir_fd)
@@ -221,8 +227,8 @@ def read_file_in_dir(directory: Path, name: str | Sequence[str], max_bytes: int)
                 break
             chunks.append(chunk)
             remaining -= len(chunk)
-    except OSError:
-        raise FileRefusedError("the file could not be read") from None
+    except OSError as exc:
+        raise FileRefusedError(f"the file could not be read ({_os_reason(exc)})") from None
     finally:
         os.close(fd)
     data = b"".join(chunks)

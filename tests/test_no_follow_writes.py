@@ -40,6 +40,10 @@ from pmlens.storage import (
     load_workflows,
 )
 
+_NOT_AS_ROOT = pytest.mark.skipif(
+    not hasattr(os, "geteuid") or os.geteuid() == 0, reason="permission bits do not bind root"
+)
+
 
 def _project(tmp_path: Path) -> Path:
     root = tmp_path / "proj"
@@ -232,7 +236,7 @@ class TestLedgerReads:
         with pytest.raises(LedgerReadError) as refused:
             reader(pm)
 
-        assert "symlink" in str(refused.value)
+        assert "make .pm itself the symlink" in str(refused.value)
         assert Path(name).name in str(refused.value)
         assert _OUTSIDE_TEXT not in str(refused.value)
         assert str(target) not in str(refused.value)
@@ -288,6 +292,72 @@ class TestLedgerReads:
         assert "Good" in text and "unreadable" in text
         assert "linked" in render_portfolio_dashboard(format="html")
 
+    @_NOT_AS_ROOT
+    @pytest.mark.parametrize("no_dir_fd", [False, True], ids=["here", "as on Windows"])
+    @pytest.mark.parametrize("folder", ["closed/.pm", "closed"])
+    def test_a_folder_without_permission_does_not_stop_the_other_projects(
+        self, tmp_path, monkeypatch, folder, no_dir_fd
+    ):
+        from pmlens import utils
+        from pmlens.dashboard import render_portfolio_dashboard
+        from pmlens.server import pm_cleanup, pm_discover, pm_init, pm_list
+
+        monkeypatch.setattr(utils, "_no_dir_fd", lambda: no_dir_fd)
+        for name in ("good", "closed", "bare"):
+            (tmp_path / name).mkdir()
+            pm_init(project_path=str(tmp_path / name))
+        (tmp_path / "bare" / ".pm" / "project.yaml").unlink()
+        (tmp_path / folder).chmod(0)
+        try:
+            listed = {entry["name"]: entry for entry in pm_list()}
+            pages = [render_portfolio_dashboard(format=f) for f in ("text", "html")]
+            found = pm_discover(scan_path=str(tmp_path))["found"]
+            pm_cleanup()
+        finally:
+            (tmp_path / folder).chmod(0o755)
+
+        assert listed["good"]["status"] == "development"
+        assert listed["closed"]["status"] == "unreadable"
+        assert "Permission denied" in listed["closed"]["error"]
+        assert listed["bare"]["status"] == "missing_data"
+        for page in pages:
+            assert "closed" in page and "unreadable" in page
+        assert found == 1
+        # What cannot be looked at stays registered; what is gone does not.
+        assert [entry["name"] for entry in pm_list()] == ["good", "closed"]
+
+    def test_a_registry_entry_that_leads_nowhere_does_not_stop_them_either(self, tmp_path):
+        from pmlens.dashboard import render_portfolio_dashboard
+        from pmlens.models import Registry, RegistryEntry
+        from pmlens.server import pm_cleanup, pm_init, pm_list
+        from pmlens.storage import _save_registry
+
+        for name in ("good", "loop", "looped"):
+            (tmp_path / name).mkdir()
+        pm_init(project_path=str(tmp_path / "good"))
+        (tmp_path / "loop" / ".pm").symlink_to(".pm")
+        (tmp_path / "looped" / ".pm").mkdir()
+        (tmp_path / "looped" / ".pm" / "project.yaml").symlink_to("project.yaml")
+        names = ["good", "loop", "looped", "gone", "nul\0"]
+        entries = [RegistryEntry(path=str(tmp_path / name), name=name) for name in names]
+        _save_registry(Registry(projects=entries))
+
+        assert [entry["status"] for entry in pm_list()] == ["development"] + ["missing_data"] * 4
+        assert "Good" in render_portfolio_dashboard(format="text")
+        assert pm_cleanup()["removed"] == 4
+        assert [entry["name"] for entry in pm_list()] == ["good"]
+
+    @_NOT_AS_ROOT
+    def test_a_ledger_without_read_permission_is_not_called_a_symlink(self, tmp_path):
+        pm = _pm(tmp_path)
+        (pm / "tasks.yaml").write_text("tasks: []\n", encoding="utf-8")
+        (pm / "tasks.yaml").chmod(0)
+        with pytest.raises(LedgerReadError) as refused:
+            load_tasks(pm)
+        assert str(refused.value) == (
+            "tasks.yaml: the file could not be opened (Permission denied)"
+        )
+
     def test_verify_commands_do_not_come_through_a_link(self, tmp_path):
         from pmlens.prompt_pack import read_verify_commands
 
@@ -301,7 +371,7 @@ class TestLedgerReads:
         pm = _pm(tmp_path)
         ledger = pm / "tasks.yaml"
         os.mkfifo(ledger)  # opening it for reading would wait for a writer
-        with pytest.raises(LedgerReadError, match="not a regular file"):
+        with pytest.raises(LedgerReadError, match="not a regular file$"):
             load_tasks(pm)
         ledger.unlink()
         ledger.write_bytes(b"tasks: \xff\n")
@@ -309,7 +379,7 @@ class TestLedgerReads:
             load_tasks(pm)
         monkeypatch.setattr("pmlens.storage._LEDGER_MAX_BYTES", 10)
         ledger.write_text("tasks: []\n# more\n", encoding="utf-8")
-        with pytest.raises(LedgerReadError, match="larger than 10 bytes"):
+        with pytest.raises(LedgerReadError, match="larger than 10 bytes$"):
             load_tasks(pm)
 
     def test_a_symlinked_pm_directory_is_read(self, tmp_path):

@@ -15,7 +15,7 @@ from pmlens.discovery import (
     read_git_branch,
     scan_projects,
 )
-from pmlens.models import Project, strip_url_credentials
+from pmlens.models import Project, has_url_credentials, strip_url_credentials
 from pmlens.server import pm_init, pm_status
 from pmlens.storage import load_project
 
@@ -467,6 +467,39 @@ class TestRepositoryCredentials:
             codes = [w["code"] for w in result.get("warnings", [])]
             assert "repository_credentials_in_project_yaml" not in codes
 
+    @pytest.mark.parametrize(
+        ("url", "reported"),
+        [
+            # The https clone URLs of Azure DevOps and Bitbucket hold a user name.
+            ("https://contoso@dev.azure.com/contoso/p/_git/r", False),
+            ("https://john.smith-2024%40example.com@bitbucket.org/team/repo.git", False),
+            ("https://dynamics365solutions@dev.azure.com/dynamics365solutions/p/_git/r", False),
+            ("https://me:@example.com/a", False),
+            # An SSH key id names the user, and the URL is of no use without it.
+            ("ssh://KEYIDEXAMPLE0123456789@git.example.com/a", False),
+            ("git@example.com:a/b.git", False),
+            # A token in the place of the user name, or a password.
+            (f"https://ghp_{'a1' * 18}@github.com/a/b.git", True),
+            (f"https://{'a2' * 26}@dev.azure.com/contoso/p/_git/r", True),
+            (f"https://{'0f' * 20}:@github.com/a/b.git", True),
+            (f"https://glpat-{'a3' * 10}@gitlab.com/a/b.git", True),
+            ("https://:short@example.com/a", True),
+            ("ssh://git:short@example.com/a", True),
+            ("https://proxy.example/https://me:short@example.com/a", True),
+        ],
+    )
+    def test_a_user_name_alone_is_left_out_but_not_reported(self, tmp_path, url, reported):
+        """There is nothing to revoke in it, and pm_status would say so every time."""
+        pm_init(project_path=str(tmp_path))
+        (tmp_path / ".pm" / "project.yaml").write_text(
+            f"name: demo\nrepository: {json.dumps(url)}\n", encoding="utf-8"
+        )
+
+        codes = [w["code"] for w in pm_status(project_path=str(tmp_path))["warnings"]]
+
+        assert ("repository_credentials_in_project_yaml" in codes) is reported
+        assert load_project(tmp_path / ".pm").repository == strip_url_credentials(url)
+
     def test_a_project_without_a_repository_still_loads(self):
         assert Project(name="demo").repository is None
 
@@ -475,6 +508,7 @@ class TestRepositoryCredentials:
         text = unit * (400_000 // len(unit))
         start = time.process_time()
         strip_url_credentials(text)
+        has_url_credentials(text)
         assert time.process_time() - start < 2
 
 
