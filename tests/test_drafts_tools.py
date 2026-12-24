@@ -189,6 +189,35 @@ def test_pm_redact_draft_scrubs_and_reports(tmp_path: Path) -> None:
     assert res["report"]["total"] == 2
 
 
+def test_pm_redact_draft_stops_when_the_deny_list_cannot_be_read(tmp_path: Path) -> None:
+    """A broken redaction.yaml used to redact without the user's deny list."""
+    proj = _make_project(tmp_path)
+    config = proj / ".pm" / "redaction.yaml"
+    config.write_text("deny:\n  - myhandle\n  - [\n", encoding="utf-8")
+    rid = srv.pm_draft_content(
+        signal_type="lesson",
+        source_refs=["memory:190"],
+        raw_content="raw",
+        hook="see github.com/myhandle",
+        body=["by myhandle"],
+        project_path=str(proj),
+    )["draft_id"]
+
+    res = srv.pm_redact_draft(draft_id=rid, project_path=str(proj))
+
+    assert res["status"] == "error"
+    assert res["code"] == "redaction_config_unreadable"
+    assert "myhandle" not in json.dumps(res)
+    queue = srv.pm_drafts_pending(project_path=str(proj))
+    assert "myhandle" not in json.dumps(queue)
+
+    # Fixed by the user: the same draft is redacted with the deny list.
+    config.write_text("deny:\n  - myhandle\n", encoding="utf-8")
+    assert srv.pm_redact_draft(draft_id=rid, project_path=str(proj))["status"] == "redacted"
+    [row] = srv.pm_drafts_pending(project_path=str(proj))["items"]
+    assert "myhandle" not in json.dumps(row)
+
+
 def test_pm_redact_draft_not_found(tmp_path: Path) -> None:
     proj = _make_project(tmp_path)
     res = srv.pm_redact_draft(draft_id=999, project_path=str(proj))

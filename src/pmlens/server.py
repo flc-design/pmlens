@@ -77,7 +77,7 @@ from .models import (
 )
 from .outbox import default_outbox_db_path, get_outbox_store
 from .prompt_pack import run_prompt_pack, validate_prompt_pack_args
-from .redaction import load_redaction_config, redact
+from .redaction import RedactionConfigError, load_redaction_config, redact
 from .storage import (
     GLOBAL_PM_DIR,
     PM_GITIGNORE,
@@ -4193,6 +4193,9 @@ def pm_redact_draft(draft_id: int, project_path: str | None = None) -> dict:
     the count-only report (never cleartext). After this, run the Layer-2
     semantic pass (/secret-scan + /privacy-check) on the redacted fields, then
     have the human review via pm_drafts_pending and publish manually.
+
+    A .pm/redaction.yaml that cannot be read is an error
+    (redaction_config_unreadable) and leaves the draft unredacted.
     """
     try:
         store = _get_draft_store(project_path)
@@ -4219,7 +4222,23 @@ def pm_redact_draft(draft_id: int, project_path: str | None = None) -> dict:
         body_segments = [str(body_segments)]
 
     pm_path = _get_pm_path(project_path)
-    config = load_redaction_config(pm_path)
+    try:
+        config = load_redaction_config(pm_path)
+    except RedactionConfigError as exc:
+        # The draft stays a draft: redacting without the user's deny list would
+        # put it in the review queue with the names they listed still in it.
+        return {
+            "status": "error",
+            "code": "redaction_config_unreadable",
+            "message": (
+                f"The draft was not redacted: .pm/redaction.yaml cannot be used ({exc}), so "
+                "its deny list would have been ignored. Its values are not shown here."
+            ),
+            "remediation": (
+                "Ask the user to fix .pm/redaction.yaml, then call pm_redact_draft again. "
+                "Do not show or publish this draft before that."
+            ),
+        }
     result = redact(
         row["hook"] or "",
         body_segments,

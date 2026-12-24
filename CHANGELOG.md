@@ -46,6 +46,13 @@
   not changed: `pm_init` and `pm_status` return the warning
   `repository_credentials_in_project_yaml` until you remove them by hand.
   Revoke them if the file was committed or shared.
+- **A `.pm/redaction.yaml` that cannot be read stops the redaction**:
+  `pm_redact_draft` returns the error `redaction_config_unreadable`, which does
+  not quote the file, and leaves the draft unredacted. Before, the file's
+  `deny` list was ignored without a message. An `allow` or `deny` that is not a
+  list or has an empty or nested entry, a key given twice or misspelt, and a
+  symlinked file are refused too. Entries now count as they are written: an
+  unquoted `0120` used to be read as the number 80, and a date was dropped.
 
 ## [0.18.1] - 2026-11-11
 

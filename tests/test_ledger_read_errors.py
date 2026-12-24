@@ -294,7 +294,7 @@ def test_other_yaml_readers_tolerate_a_bad_tag_quietly(tmp_project: Path, monkey
 
     pm = tmp_project / ".pm"
     (pm / "redaction.yaml").write_text(f"deny:\n- {tag} {SECRET}\n", encoding="utf-8")
-    assert load_redaction_config(pm)["deny"] == []
+    assert load_redaction_config(pm)["deny"] == [SECRET]  # as written, whatever its tag
     (pm / "project.yaml").write_text(
         f"name: p\nverify_commands: {tag} {SECRET}\n", encoding="utf-8"
     )
