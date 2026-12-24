@@ -89,6 +89,18 @@
   hand. A deeply nested `package.json` no longer makes `pm_init` fail, and a
   TOML file with names of thousands of dotted parts is skipped instead of taking
   gigabytes of memory.
+- **One project's name can no longer stop `pm_list`**: JSON and YAML can hold
+  half of a surrogate pair, as in an emoji cut in two, and a tool response
+  cannot. In the name of one project it made `pm_list` fail for every project.
+  `pm_init` now counts such a value in `package.json` as missing. In the YAML
+  files pmlens reads, two halves become the character they stand for and a
+  single one becomes U+FFFD.
+
+### Fixed
+
+- **`pm_session_summary` and a closed `.git`**: saving failed with a permission
+  error when `.git` was a symlink into a directory the user may not open. The
+  summary is now saved without a branch.
 
 ## [0.18.1] - 2026-11-11
 

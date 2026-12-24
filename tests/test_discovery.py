@@ -611,3 +611,26 @@ class TestProjectFilesAreUntrusted:
     def test_a_package_json_the_parser_gives_up_on_is_skipped(self, project, text):
         (project / "package.json").write_text(text, encoding="utf-8")
         assert detect_project_info(project)["name"] == "project"
+
+    def test_text_that_cannot_be_sent_counts_as_missing(self, project):
+        """JSON may hold half of a surrogate pair, which no response can carry."""
+        text = r'{"name": "\ud800x", "version": "\udc00", "description": "\ud83d\ude00 fine"}'
+        (project / "package.json").write_text(text, encoding="utf-8")
+        info = detect_project_info(project)
+        assert (info["name"], info["version"]) == ("project", "0.1.0")
+        assert info["description"] == "\U0001f600 fine"
+
+    @pytest.mark.skipif(
+        not hasattr(os, "geteuid") or os.geteuid() == 0, reason="root may search any directory"
+    )
+    def test_a_git_link_into_a_closed_directory_has_no_branch(self, project, tmp_path):
+        """It raised, so pm_session_summary could not save."""
+        closed = tmp_path / "closed"
+        closed.mkdir()
+        (project / ".git").rename(closed / "repo.git")
+        (project / ".git").symlink_to(closed / "repo.git")
+        closed.chmod(0o000)
+        try:
+            assert read_git_branch(project) is None
+        finally:
+            closed.chmod(0o700)

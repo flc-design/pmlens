@@ -225,6 +225,11 @@ def resolve_project_path(project_path: str | None = None) -> Path:
 足した普通の表と索引は許す。トリガーか FTS の定義を変える時は、以前の版が作った DB を拒まないよう、
 古い文も許可リストに残す（tests/test_store_schema.py が v0.3.3〜v0.18.1 の文を固定している）。
 
+YAML と JSON の二重引用符の中には、サロゲートの片割れ（絵文字を半分に切ったものなど）を書ける。UTF-8 に
+できないので応答に載せられず、1 つのプロジェクトの名前にあるだけで `pm_list` が全体で失敗した。YAML は
+`safe_yaml` で読む時に、対は本来の文字に、片割れは U+FFFD に置き換える（拒むと、1 文字のために記録全体が
+読めなくなる）。`pm_init` は、`package.json` のそのような値を、無いものとして扱う。
+
 下書きのうち投稿に使う欄は hook・body・hashtags で、`pm_redact_draft` がすべて redact する。hashtags には
 `redacted_*` の列が無い（`x_drafts` の定義は変えられない）ので、redact した値で上書きし、report に
 `hashtags_scrubbed: true` を残す。確認待ちの一覧は、この印のある行だけ hashtags を返す。無い行（redact の前、

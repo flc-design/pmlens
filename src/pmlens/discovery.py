@@ -184,10 +184,14 @@ def read_git_branch(project_path: Path) -> str | None:
     current = project_path
     for _ in range(_GIT_WALK_UP_MAX):
         git_dir = current / ".git"
-        if git_dir.exists():
+        try:
+            exists, is_dir = git_dir.exists(), git_dir.is_dir()
+        except OSError:  # a link into a directory the user may not search
+            return None
+        if exists:
             # First .git wins. A .git *file* is a worktree/submodule pointer —
             # not followed; stop here (do not cross into an enclosing repo).
-            if not git_dir.is_dir():
+            if not is_dir:
                 return None
             head_file = git_dir / "HEAD"
             try:
@@ -215,9 +219,16 @@ def _text(value: object, default: str) -> str:
 
     Config files are untrusted: a list, a table (Cargo's ``version.workspace =
     true``) or a number would fail Project validation in pm_init, and that
-    error would quote the value (PMSERV-266).
+    error would quote the value (PMSERV-266). JSON may also hold half of a
+    surrogate pair, which cannot be encoded, so no response could carry it.
     """
-    return value if isinstance(value, str) and value.strip() else default
+    if not isinstance(value, str) or not value.strip():
+        return default
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return default
+    return value
 
 
 def detect_project_info(project_path: Path) -> dict:
