@@ -259,6 +259,47 @@ def test_pending_draft_row_exposes_no_postable_body(store: DraftStore) -> None:
     assert item["redacted_body_json"] is None
 
 
+def test_no_listing_exposes_hashtags_that_were_not_scrubbed(store: DraftStore) -> None:
+    """hashtags is the one postable column without a redacted_* twin."""
+    rid = _append_draft(store, hashtags="#acmecorp")
+
+    def listed() -> list[dict]:
+        return [
+            *store.pending(filter_status="all")["items"],
+            *store.find_live_by_source_refs("memory:190"),
+            *store.recent_live_drafts(3600),
+        ]
+
+    assert [row["hashtags"] for row in listed()] == [None] * 3
+    assert all(row["hashtags_withheld"] for row in listed())
+
+    report = json.dumps({"hashtags_scrubbed": True})
+    store.set_redacted(rid, "h", "[]", report, True, redacted_hashtags="#<REDACTED:custom>")
+    assert [row["hashtags"] for row in listed()] == ["#<REDACTED:custom>"] * 3
+    assert not any("hashtags_withheld" in row for row in listed())
+
+
+def test_set_redacted_drops_hashtags_it_was_not_given(store: DraftStore) -> None:
+    rid = _append_draft(store, hashtags="#acmecorp")
+    store.set_redacted(rid, "h", "[]", "{}", flagged=False)
+    assert store.get(rid)["hashtags"] is None
+
+
+@pytest.mark.parametrize(
+    "report",
+    ["", "not json", "[]", '{"hashtags_scrubbed": 1}', "[" * 100_000],
+    ids=["empty", "not-json", "a-list", "not-true", "deeply-nested"],
+)
+def test_hashtags_are_withheld_when_the_report_does_not_vouch_for_them(
+    store: DraftStore, report: str
+) -> None:
+    rid = _append_draft(store, hashtags="#acmecorp")
+    store.set_redacted(rid, "h", "[]", report, False, redacted_hashtags="#acmecorp")
+    [item] = store.pending()["items"]
+    assert item["hashtags"] is None
+    assert item["hashtags_withheld"] is True
+
+
 def test_pending_shape_and_pagination(store: DraftStore) -> None:
     for i in range(5):
         _append_draft(store, source_refs=f"memory:{i}")

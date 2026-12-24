@@ -1,7 +1,10 @@
 """Tests for project discovery and info detection."""
 
 import json
+import os
+import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -473,3 +476,161 @@ class TestRepositoryCredentials:
         start = time.process_time()
         strip_url_credentials(text)
         assert time.process_time() - start < 2
+
+
+_MARK = "text-only-in-the-target-4711"
+
+# The files pm_init reads, each with _MARK where the result would show it.
+_PROJECT_FILES = {
+    "README.md": f"# {_MARK}\n",
+    "package.json": json.dumps({"name": _MARK, "version": _MARK, "description": _MARK}),
+    "pyproject.toml": f'[project]\nname = "{_MARK}"\ndescription = "{_MARK}"\n',
+    "Cargo.toml": f'[package]\nname = "{_MARK}"\ndescription = "{_MARK}"\n',
+    ".git/config": f'[remote "origin"]\n\turl = https://example.com/{_MARK}\n',
+}
+
+
+def _within(seconds: float, call: Callable[[], object]) -> object:
+    """The result of ``call``, failing the test rather than hanging if it blocks."""
+    results: list[object] = []
+    thread = threading.Thread(target=lambda: results.append(call()), daemon=True)
+    thread.start()
+    thread.join(seconds)
+    assert results, f"no result within {seconds} s"
+    return results[0]
+
+
+class TestProjectFilesAreUntrusted:
+    """A repository supplies the files pm_init reads (PMSERV-313)."""
+
+    @pytest.fixture
+    def project(self, tmp_path):
+        root = tmp_path / "project"
+        (root / ".git").mkdir(parents=True)
+        return root
+
+    @pytest.mark.parametrize("name", _PROJECT_FILES)
+    def test_a_regular_file_is_read(self, project, name):
+        (project / name).write_text(_PROJECT_FILES[name], encoding="utf-8")
+        assert _MARK in json.dumps(pm_init(project_path=str(project)))
+
+    @pytest.mark.parametrize("name", _PROJECT_FILES)
+    def test_a_link_out_of_the_project_is_not_read(self, project, tmp_path, name):
+        target = tmp_path / "outside"
+        target.write_text(_PROJECT_FILES[name], encoding="utf-8")
+        (project / name).symlink_to(target)
+
+        result = pm_init(project_path=str(project))
+
+        assert result["status"] == "initialized"
+        assert _MARK not in json.dumps(result)
+        assert _MARK not in (project / ".pm" / "project.yaml").read_text(encoding="utf-8")
+
+    def test_a_linked_git_directory_is_not_read(self, project, tmp_path):
+        outside = tmp_path / "outside.git"
+        (project / ".git").rename(outside)
+        (outside / "config").write_text(_PROJECT_FILES[".git/config"], encoding="utf-8")
+        (project / ".git").symlink_to(outside)
+        assert detect_project_info(project)["repository"] is None
+
+    def test_a_link_within_the_project_is_not_read_either(self, project):
+        """Its target may be a file the user added, not the repository."""
+        (project / ".env").write_text(f"KEY={_MARK}\n", encoding="utf-8")
+        (project / "README.md").symlink_to(".env")
+        assert detect_project_info(project)["description"] == ""
+
+    def test_a_linked_project_directory_is_still_read(self, project, tmp_path):
+        """The project's own path is the user's choice."""
+        for name, text in _PROJECT_FILES.items():
+            (project / name).write_text(text, encoding="utf-8")
+        link = tmp_path / "link"
+        link.symlink_to(project)
+        assert detect_project_info(link) == {
+            **detect_project_info(project),
+            "display_name": "Link",
+        }
+
+    @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs FIFOs")
+    @pytest.mark.parametrize("name", _PROJECT_FILES)
+    def test_a_fifo_does_not_block(self, project, name):
+        os.mkfifo(project / name)
+        info = _within(20, lambda: detect_project_info(project))
+        assert info["name"] == "project"
+
+    @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs FIFOs")
+    def test_a_fifo_as_git_head_does_not_block(self, project):
+        os.mkfifo(project / ".git" / "HEAD")
+        assert _within(20, lambda: [read_git_branch(project)]) == [None]
+
+    @pytest.mark.parametrize("name", _PROJECT_FILES)
+    def test_a_directory_with_the_name_is_skipped(self, project, name):
+        (project / name).mkdir()
+        assert detect_project_info(project)["name"] == "project"
+
+    @pytest.mark.parametrize("name", _PROJECT_FILES)
+    def test_a_file_over_the_limit_is_not_read(self, project, name):
+        text = _PROJECT_FILES[name] + " " * 1_048_576
+        (project / name).write_text(text, encoding="utf-8")
+        assert _MARK not in json.dumps(detect_project_info(project))
+
+    @pytest.mark.parametrize("name", ["pyproject.toml", "Cargo.toml"])
+    def test_a_toml_file_has_a_lower_limit(self, project, name):
+        """tomllib may need about 1,000 times the file's size in memory."""
+        text = _PROJECT_FILES[name] + "#"
+        (project / name).write_text(text.ljust(262_144), encoding="utf-8")
+        assert detect_project_info(project)["name"] == _MARK
+        (project / name).write_text(text.ljust(262_145), encoding="utf-8")
+        assert detect_project_info(project)["name"] == "project"
+
+    @pytest.mark.parametrize("name", ["pyproject.toml", "Cargo.toml"])
+    @pytest.mark.parametrize(
+        "names",
+        [
+            "a." * 4_000 + "a = 1\n",
+            "[" + "a." * 1_900 + "a]\n" + "".join(f"k{i}.b = 1\n" for i in range(4_000)),
+            "[" + "a." * 1_900 + "a]\n" + "".join(f"k{i} = 1\n" for i in range(4_000)),
+        ],
+        ids=["one-key", "a-table-of-dotted-keys", "a-table-of-plain-keys"],
+    )
+    def test_names_with_thousands_of_parts_are_not_parsed(self, project, name, names):
+        """tomllib takes time and memory in the square: 1.8 GB for 40 KB."""
+        (project / name).write_text(_PROJECT_FILES[name] + names, encoding="utf-8")
+        assert detect_project_info(project)["name"] == "project"
+
+    def test_a_long_line_of_versions_is_still_parsed(self, project):
+        pins = ", ".join(f'"package-{i}>=1.2.3"' for i in range(1_000))
+        text = _PROJECT_FILES["pyproject.toml"] + f"dependencies = [{pins}]\n"
+        (project / "pyproject.toml").write_text(text, encoding="utf-8")
+        assert detect_project_info(project)["name"] == _MARK
+
+    @pytest.mark.parametrize(
+        "text",
+        ["[" * 100_000, '{"name": ' + "1" * 5_000 + "}"],
+        ids=["deeply-nested", "long-number"],
+    )
+    def test_a_package_json_the_parser_gives_up_on_is_skipped(self, project, text):
+        (project / "package.json").write_text(text, encoding="utf-8")
+        assert detect_project_info(project)["name"] == "project"
+
+    def test_text_that_cannot_be_sent_counts_as_missing(self, project):
+        """JSON may hold half of a surrogate pair, which no response can carry."""
+        text = r'{"name": "\ud800x", "version": "\udc00", "description": "\ud83d\ude00 fine"}'
+        (project / "package.json").write_text(text, encoding="utf-8")
+        info = detect_project_info(project)
+        assert (info["name"], info["version"]) == ("project", "0.1.0")
+        assert info["description"] == "\U0001f600 fine"
+
+    @pytest.mark.skipif(
+        not hasattr(os, "geteuid") or os.geteuid() == 0, reason="root may search any directory"
+    )
+    def test_a_git_link_into_a_closed_directory_has_no_branch(self, project, tmp_path):
+        """It raised, so pm_session_summary could not save."""
+        closed = tmp_path / "closed"
+        closed.mkdir()
+        (project / ".git").rename(closed / "repo.git")
+        (project / ".git").symlink_to(closed / "repo.git")
+        closed.chmod(0o000)
+        try:
+            assert read_git_branch(project) is None
+        finally:
+            closed.chmod(0o700)

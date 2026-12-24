@@ -65,7 +65,7 @@ from .models import (
     Reversibility,
 )
 from .redaction import redact_secrets
-from .safe_yaml import UnreadableValueError
+from .safe_yaml import UnreadableValueError, safe_load
 
 # ─── Constants ───────────────────────────────────────
 
@@ -694,7 +694,7 @@ def stored_title(title: str) -> str:
         allow_unicode=True,
         sort_keys=False,
     )
-    loaded = yaml.safe_load(text)
+    loaded = safe_load(text)
     value = loaded["decisions"][0]["title"]
     return value if isinstance(value, str) else title
 
@@ -914,7 +914,7 @@ def read_bounded_yaml(path: Path, limit: int) -> BoundedYaml:
         return BoundedYaml(exists=True, unreadable=True, detail=error_summary(exc))
     size = len(payload)
     try:
-        data = yaml.safe_load(payload.decode("utf-8"))
+        data = safe_load(payload.decode("utf-8"))
     except Exception as exc:  # noqa: BLE001 - a read never raises; the type is reported
         return BoundedYaml(exists=True, unreadable=True, detail=error_summary(exc), size=size)
     if _nested_deeper_than(data, MAX_LINEAGE_DEPTH):

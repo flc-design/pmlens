@@ -2,8 +2,8 @@
 
 The *only* safety layer in the simplified pipeline (ADR-024): before a draft
 enters the human review queue, this module scrubs structured secrets out of the
-postable fields (the ``hook`` and **each** thread segment) and replaces them
-with readable placeholder tokens. A second, semantic Layer-2 pass
+postable fields (the ``hook``, **each** thread segment and the hashtags) and
+replaces them with readable placeholder tokens. A second, semantic Layer-2 pass
 (``/secret-scan`` + ``/privacy-check``) runs in-session and annotates; this
 module is the deterministic floor that ships *first* (the cross-check forbids a
 fail-open public-posting path).
@@ -322,6 +322,7 @@ class RedactionResult:
     redacted_segments: list[str]
     report: dict = field(default_factory=dict)
     flagged: bool = False
+    redacted_hashtags: str | None = None
 
 
 def _substitute(pat: _Pattern, text: str, allow: frozenset[str] = frozenset()) -> tuple[str, int]:
@@ -454,11 +455,17 @@ def redact(
     hook: str,
     body_segments: list[str],
     *,
+    hashtags: str | None = None,
     allow: list[str] | None = None,
     deny: list[str] | None = None,
     scrub_internal_ids: bool = False,
 ) -> RedactionResult:
-    """Redact a draft's hook and each body segment individually.
+    """Redact a draft's hook, each body segment and its hashtags individually.
+
+    ``hashtags`` is the stored comma-separated string; None when the draft has
+    none. It is scrubbed as one text, so a secret with a comma in it is not cut
+    in two. A match that runs to the next space (a path, a connection string)
+    then takes the tags after it along.
 
     ``scrub_internal_ids`` defaults to False: internal refs (PMSERV-/ADR-/KR-/
     WF-/memory:) are non-secret and build-in-public posts usually want them
@@ -473,8 +480,12 @@ def redact(
           "total": int,
           "high_severity_total": int,
           "by_category": {category: count, ...},
-          "by_field": {"hook": int, "segment_0": int, ...},
+          "by_field": {"hook": int, "segment_0": int, ..., "hashtags": int},
+          "hashtags_scrubbed": True,  # only when hashtags were given
         }
+
+    The review queue shows a draft's hashtags only when its report has
+    ``hashtags_scrubbed``: up to v0.18.1 they were not scrubbed.
     """
     allow_set = frozenset(allow or ())
     deny_tuple = tuple(deny or ())
@@ -496,6 +507,11 @@ def redact(
         red_segments.append(red_seg)
         _merge(f"segment_{i}", seg_counts)
 
+    red_hashtags: str | None = None
+    if hashtags is not None:
+        red_hashtags, tag_counts = _redact_text(hashtags, allow_set, deny_tuple, scrub_internal_ids)
+        _merge("hashtags", tag_counts)
+
     total = sum(by_category.values())
     high_total = sum(n for cat, n in by_category.items() if _severity_of(cat) == "high")
     report = {
@@ -505,11 +521,14 @@ def redact(
         "by_category": by_category,
         "by_field": {k: v for k, v in by_field.items() if v > 0},
     }
+    if hashtags is not None:
+        report["hashtags_scrubbed"] = True
     return RedactionResult(
         redacted_hook=red_hook,
         redacted_segments=red_segments,
         report=report,
         flagged=total > 0,
+        redacted_hashtags=red_hashtags,
     )
 
 
@@ -634,7 +653,9 @@ _REDACTION_CONFIG_TEMPLATE = """\
 #        (e.g. a public repo URL, your package name, a public contact address).
 # deny:  literal strings the catalog CANNOT infer but must be scrubbed — most
 #        importantly identifiers that hide inside URLs, like your GitHub handle
-#        (github.com/<handle>) which no regex can know is yours.
+#        (github.com/<handle>) which no regex can know is yours. Entries are
+#        matched as written: list a name with spaces also the way a hashtag
+#        writes it (AcmeCorp).
 # scrub_internal_ids: when true, also scrub PMSERV-/ADR-/KR-/WF-/memory: refs.
 #        Default false — build-in-public posts usually WANT these visible.
 

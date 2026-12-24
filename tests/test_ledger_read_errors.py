@@ -33,7 +33,7 @@ from pmlens.ledger_errors import (
     fields_summary,
     safe_validation_message,
 )
-from pmlens.lineage import error_summary
+from pmlens.lineage import error_summary, stored_title
 from pmlens.memory import MemoryStore, _json_to_list
 from pmlens.models import Decision, PmServerError, Project, Task
 from pmlens.outbox import default_outbox_db_path
@@ -283,6 +283,61 @@ def test_safe_yaml_still_refuses_python_tags():
     with pytest.raises(yaml.YAMLError):
         safe_load("x: !!python/object/apply:os.getpid []\n")
     assert safe_load("x: !!int 3\n") == {"x": 3}
+
+
+@pytest.mark.parametrize(
+    ("written", "read"),
+    [
+        (r'"\ud83d\ude00"', "\U0001f600"),
+        (r'"a\ud800b"', "a\ufffdb"),
+        (r'"\udc00"', "\ufffd"),
+        (r'"\ud83d\ud83d\ude00"', "\ufffd\U0001f600"),
+        (r"'\ud800'", r"\ud800"),
+        (r"\ud800", r"\ud800"),
+        ('"日本語 \U0001f600"', "日本語 \U0001f600"),
+    ],
+    ids=["pair", "high-half", "low-half", "half-then-pair", "single-quoted", "plain", "as-text"],
+)
+def test_every_string_from_yaml_can_be_sent(written, read):
+    from pmlens.safe_yaml import compose, safe_load
+
+    text = f"value: {written}\n? {written}\n: key\n"
+    assert safe_load(text) == {"value": read, read: "key"}
+    assert compose(text).value[0][1].value == read
+
+
+def test_a_title_is_anchored_as_the_ledger_gives_it_back(tmp_pm_path: Path):
+    title = "half \ud800 of a pair"
+    _write(tmp_pm_path / "decisions.yaml", {"decisions": [{"id": "ADR-001", "title": title}]})
+    [loaded] = load_decisions(tmp_pm_path)
+    assert loaded.title == stored_title(title) == "half \ufffd of a pair"
+
+
+@pytest.mark.parametrize(
+    ("file", "text"),
+    [
+        ("package.json", r'{"name": "\ud800x"}'),
+        (".pm/project.yaml", 'name: "\\ud800x"\n'),
+        (".pm/project.yaml", 'name: evil\ndisplay_name: "\\ud800x"\n'),
+    ],
+    ids=["package.json", "project.yaml-name", "project.yaml-display-name"],
+)
+def test_a_name_that_cannot_be_sent_does_not_stop_the_other_projects(
+    tmp_path: Path, tmp_project: Path, file, text
+):
+    """Half of a surrogate pair in one project's name made pm_list fail for all of them."""
+    srv.pm_init(project_path=str(tmp_project), project_name="good")
+    cloned = tmp_path / "cloned"
+    (cloned / file).parent.mkdir(parents=True)
+    (cloned / file).write_text(text, encoding="utf-8")
+
+    for tool in ("pm_init", "pm_status"):
+        is_error, answer = _call(tool, {"project_path": str(cloned)})
+        assert is_error is False, answer
+    is_error, answer = _call("pm_list", {})
+
+    assert is_error is False, answer
+    assert "good" in answer
 
 
 @pytest.mark.parametrize("tag", _TAGS)

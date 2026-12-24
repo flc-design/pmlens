@@ -4,16 +4,30 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 import tomllib
+from collections.abc import Sequence
 from pathlib import Path
 from typing import NamedTuple
 
 from .models import strip_url_credentials
+from .utils import FileRefusedError, read_file_in_dir
 
-# Hard cap when reading .git/config as text (defensive against a
-# pathologically large or crafted file). 1 MiB is far beyond any real
-# git config.
-_GIT_CONFIG_MAX_BYTES = 1_048_576
+# Hard cap when reading .git/config, README.md or package.json (defensive
+# against a pathologically large or crafted file). 1 MiB is far beyond any
+# real one.
+_PROJECT_FILE_MAX_BYTES = 1_048_576
+
+# The cap for TOML, lower because tomllib may need about 1,000 times the file's
+# size in memory. The largest of 1,000 real files had 68 KiB.
+_TOML_MAX_BYTES = 262_144
+
+# For every key tomllib copies the name of its table and each prefix of the key,
+# so names of thousands of dotted parts take time and memory in the square of
+# the file: a single key of 40 KB took 1.8 GB. The limit is on (lines + dots) x
+# (dots in the line with the most), which bounds that because a name cannot span
+# lines. About 3,000 dots on one line (1,000 pins such as ``>=1.2.3``) stay below.
+_TOML_MAX_NAME_COST = 10_000_000
 
 # .git/HEAD is a single short line (``ref: refs/heads/<branch>`` or a 40/64-hex
 # SHA). Cap the read defensively — a real HEAD is well under 256 bytes.
@@ -52,6 +66,42 @@ _DISCOVERY_EXCLUDED_DIRS: frozenset[str] = frozenset(
 )
 
 
+def _read_project_file(
+    project_path: Path, name: str | Sequence[str], max_bytes: int = _PROJECT_FILE_MAX_BYTES
+) -> bytes | None:
+    """The bytes of a file a repository supplies, or None when it is not read.
+
+    No symlink below the project is followed: one could point at any file the
+    user can read, and a line of it would be saved in ``project.yaml`` and
+    returned by ``pm_init``. A link to another file in the project is refused
+    too, since that may be one the user added (``.env``). What is not a regular
+    file (reading a FIFO never ends) or is over the limit is not read either.
+
+    The caller keeps its default and says nothing, as for a file that is
+    missing or malformed: what is read here is only a first guess at values the
+    user can edit.
+    """
+    try:
+        # The project's own path is the user's choice, so its links count.
+        return read_file_in_dir(project_path.resolve(), name, max_bytes)
+    except (FileRefusedError, OSError, RuntimeError):  # RuntimeError: a link loop
+        return None
+
+
+def _parse_toml(raw: bytes) -> dict:
+    """Parse a TOML file a repository supplies.
+
+    Raises:
+        ValueError: It is not UTF-8 or not TOML, or its dotted names are too
+            long to parse (_TOML_MAX_NAME_COST).
+    """
+    text = raw.decode("utf-8")
+    longest = max(line.count(".") for line in text.split("\n"))
+    if (text.count("\n") + text.count(".")) * longest > _TOML_MAX_NAME_COST:
+        raise ValueError("the dotted names are too long")
+    return tomllib.loads(text)
+
+
 def _read_git_remote_origin_url(project_path: Path) -> str | None:
     """Return the ``origin`` remote URL by parsing ``.git/config`` directly.
 
@@ -68,19 +118,13 @@ def _read_git_remote_origin_url(project_path: Path) -> str | None:
 
     Returns ``None`` when the URL cannot be determined safely: no repo, a
     ``.git`` *file* (worktree/submodule pointer — not followed, to avoid an
-    attacker-influenced ``gitdir:`` redirect), an unreadable/oversized
-    config, or no ``origin`` remote.
+    attacker-influenced ``gitdir:`` redirect), a symlinked ``.git`` or config,
+    an unreadable/oversized config, or no ``origin`` remote.
     """
-    git_dir = project_path / ".git"
-    if not git_dir.is_dir():
+    raw_config = _read_project_file(project_path, (".git", "config"))
+    if raw_config is None:
         return None
-    config_file = git_dir / "config"
-    try:
-        if config_file.stat().st_size > _GIT_CONFIG_MAX_BYTES:
-            return None
-        text = config_file.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return None
+    text = raw_config.decode("utf-8", errors="replace")
 
     in_origin = False
     for raw in text.splitlines():
@@ -131,19 +175,28 @@ def read_git_branch(project_path: Path) -> str | None:
       stops there rather than crossing into an enclosing repo, so it never
       surfaces a parent repo's branch for a worktree.
     - a detached HEAD (``.git/HEAD`` holds a raw SHA, not a ``ref:`` line),
-    - an unreadable / oversized HEAD.
+    - an unreadable / oversized HEAD, or one that is not a regular file.
+
+    A symlinked ``.git`` is followed here, unlike for the remote URL: only a
+    branch name can come out of it, and a project that keeps its ``.git``
+    elsewhere would otherwise lose its track.
     """
     current = project_path
     for _ in range(_GIT_WALK_UP_MAX):
         git_dir = current / ".git"
-        if git_dir.exists():
+        try:
+            exists, is_dir = git_dir.exists(), git_dir.is_dir()
+        except OSError:  # a link into a directory the user may not search
+            return None
+        if exists:
             # First .git wins. A .git *file* is a worktree/submodule pointer —
             # not followed; stop here (do not cross into an enclosing repo).
-            if not git_dir.is_dir():
+            if not is_dir:
                 return None
             head_file = git_dir / "HEAD"
             try:
-                if head_file.stat().st_size > _GIT_HEAD_MAX_BYTES:
+                info = head_file.stat()
+                if not stat.S_ISREG(info.st_mode) or info.st_size > _GIT_HEAD_MAX_BYTES:
                     return None
                 text = head_file.read_text(encoding="utf-8", errors="replace")
             except OSError:
@@ -166,16 +219,25 @@ def _text(value: object, default: str) -> str:
 
     Config files are untrusted: a list, a table (Cargo's ``version.workspace =
     true``) or a number would fail Project validation in pm_init, and that
-    error would quote the value (PMSERV-266).
+    error would quote the value (PMSERV-266). JSON may also hold half of a
+    surrogate pair, which cannot be encoded, so no response could carry it.
     """
-    return value if isinstance(value, str) and value.strip() else default
+    if not isinstance(value, str) or not value.strip():
+        return default
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return default
+    return value
 
 
 def detect_project_info(project_path: Path) -> dict:
     """Detect project metadata from common config files.
 
     Checks Cargo.toml, package.json, pyproject.toml, git remote, and README.md
-    to infer project name, version, description, and repository URL.
+    to infer project name, version, description, and repository URL. A file that
+    is a symlink, is not a regular file or cannot be parsed counts as missing
+    (see :func:`_read_project_file`).
     """
     info: dict = {
         "name": project_path.name,
@@ -186,11 +248,10 @@ def detect_project_info(project_path: Path) -> dict:
     }
 
     # Cargo.toml (Rust)
-    cargo_toml = project_path / "Cargo.toml"
-    if cargo_toml.exists():
+    raw = _read_project_file(project_path, "Cargo.toml", _TOML_MAX_BYTES)
+    if raw is not None:
         try:
-            with open(cargo_toml, "rb") as f:
-                cargo = tomllib.load(f)
+            cargo = _parse_toml(raw)
             pkg = cargo.get("package", cargo.get("workspace", {}).get("package", {}))
             if isinstance(pkg, dict) and pkg:
                 info["name"] = _text(pkg.get("name"), info["name"])
@@ -200,23 +261,22 @@ def detect_project_info(project_path: Path) -> dict:
             pass
 
     # package.json (Node.js)
-    pkg_json = project_path / "package.json"
-    if pkg_json.exists():
+    raw = _read_project_file(project_path, "package.json")
+    if raw is not None:
         try:
-            pkg = json.loads(pkg_json.read_text(encoding="utf-8"))
+            pkg = json.loads(raw.decode("utf-8"))
             if isinstance(pkg, dict):
                 info["name"] = _text(pkg.get("name"), info["name"])
                 info["version"] = _text(pkg.get("version"), info["version"])
                 info["description"] = _text(pkg.get("description"), "")
-        except (json.JSONDecodeError, UnicodeDecodeError):
+        except (ValueError, RecursionError):  # ValueError: not UTF-8 or not JSON
             pass
 
     # pyproject.toml (Python)
-    pyproject = project_path / "pyproject.toml"
-    if pyproject.exists():
+    raw = _read_project_file(project_path, "pyproject.toml", _TOML_MAX_BYTES)
+    if raw is not None:
         try:
-            with open(pyproject, "rb") as f:
-                pyp = tomllib.load(f)
+            pyp = _parse_toml(raw)
             proj = pyp.get("project", {})
             if isinstance(proj, dict) and proj:
                 info["name"] = _text(proj.get("name"), info["name"])
@@ -232,10 +292,10 @@ def detect_project_info(project_path: Path) -> dict:
         info["repository"] = repo_url
 
     # README.md fallback for description
-    readme = project_path / "README.md"
-    if readme.exists() and not info["description"]:
+    raw = None if info["description"] else _read_project_file(project_path, "README.md")
+    if raw is not None:
         try:
-            lines = readme.read_text(encoding="utf-8").splitlines()
+            lines = raw.decode("utf-8").splitlines()
             for line in lines:
                 stripped = line.strip().lstrip("# ").strip()
                 if stripped and not stripped.startswith("!") and len(stripped) > 10:

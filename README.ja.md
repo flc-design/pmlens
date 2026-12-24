@@ -506,7 +506,7 @@ auto-memory ノートは自由記述なので、この閾値を日常的に超�
 | ツール | 説明 |
 |---|---|
 | `pm_draft_content` | `.pm` シグナルから下書きをステージング — 原文（原液）は内部保持（PMSERV-113） |
-| `pm_redact_draft` | Layer-1 決定論的 redaction 前処理 — hook と各 body セグメントを除去し件数のみレポート |
+| `pm_redact_draft` | Layer-1 決定論的 redaction 前処理 — hook・各 body セグメント・hashtags を対象にし、件数のみレポート |
 | `pm_drafts_pending` | ステージング済み下書きのレビューキュー — redact 済み / 安全フィールドのみ公開 |
 | `pm_reject_draft` | ステージング済み下書きを必須・監査可能な理由付きで破棄 |
 

@@ -50,10 +50,11 @@ steps:
   - id: redact
     name: Redact
     description: >
-      Run pm_redact_draft — the Layer-1 deterministic scrub of the hook and
-      each body segment (status draft → redacted). Then run /secret-scan and
-      /privacy-check on the REDACTED fields as a Layer-2 semantic pass and
-      resolve anything flagged. Redaction is the only safety layer.
+      Run pm_redact_draft — the Layer-1 deterministic scrub of the hook, each
+      body segment and the hashtags (status draft → redacted). Then run
+      /secret-scan and /privacy-check on the REDACTED fields as a Layer-2
+      semantic pass and resolve anything flagged. Redaction is the only safety
+      layer.
     tool_hint: pm_redact_draft
     skill_hint: Run /secret-scan and /privacy-check on the redacted fields for a Layer-2 pass.
     consumes:

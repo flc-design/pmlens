@@ -73,6 +73,34 @@
   connections also run with `trusted_schema` off and, on Python 3.12 or later,
   in SQLite's defensive mode. Rows already in a database that came with a
   repository are still shown, so treat them like any other text from it.
+- **A draft's hashtags are redacted too**: `pm_redact_draft` scrubbed the hook
+  and the body but not the hashtags, and `pm_drafts_pending` showed those as
+  given. They now go through the same patterns and the `allow` / `deny` lists,
+  count in the report, and replace the text the draft was staged with. The
+  queue shows hashtags only once they are scrubbed: for a draft that is not
+  redacted yet, or that v0.18.1 or earlier redacted, it returns
+  `hashtags: null` with `hashtags_withheld: true`.
+- **`pm_init` reads the project's files without following symlinks**:
+  `README.md`, `package.json`, `pyproject.toml`, `Cargo.toml` and `.git/config`
+  count as missing when they (or `.git`) are a symlink, are not a regular file
+  or are larger than 1 MiB (256 KiB for TOML), so text from outside the project
+  does not end up in `project.yaml`. This includes a `README.md` that links to
+  another file of the project: write the description in `.pm/project.yaml` by
+  hand. A deeply nested `package.json` no longer makes `pm_init` fail, and a
+  TOML file with names of thousands of dotted parts is skipped instead of taking
+  gigabytes of memory.
+- **One project's name can no longer stop `pm_list`**: JSON and YAML can hold
+  half of a surrogate pair, as in an emoji cut in two, and a tool response
+  cannot. In the name of one project it made `pm_list` fail for every project.
+  `pm_init` now counts such a value in `package.json` as missing. In the YAML
+  files pmlens reads, two halves become the character they stand for and a
+  single one becomes U+FFFD.
+
+### Fixed
+
+- **`pm_session_summary` and a closed `.git`**: saving failed with a permission
+  error when `.git` was a symlink into a directory the user may not open. The
+  summary is now saved without a branch.
 
 ## [0.18.1] - 2026-11-11
 
