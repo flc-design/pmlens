@@ -62,6 +62,17 @@
   read as `unreadable` instead of failing for every project. A symlinked `.pm`
   itself keeps working, and is still the way to keep the data elsewhere or
   share it.
+- **`memory.db` and the draft database are opened only when their schema is
+  pmlens's own**: a trigger, view or virtual table pmlens did not create, a
+  generated column in one of its tables, or another definition of the drafts
+  table is refused before anything is written, with an error that quotes
+  nothing from the file. Such objects could change
+  what pmlens stores or shows, the redacted text of a draft included. Databases
+  made by v0.3.3 to v0.18.1 open as before, and so do plain tables and indexes
+  you added; a trigger, view or virtual table you added has to be removed. The
+  connections also run with `trusted_schema` off and, on Python 3.12 or later,
+  in SQLite's defensive mode. Rows already in a database that came with a
+  repository are still shown, so treat them like any other text from it.
 
 ## [0.18.1] - 2026-11-11
 

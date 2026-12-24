@@ -217,6 +217,13 @@ def resolve_project_path(project_path: str | None = None) -> Path:
 通常のファイル以外・64 MiB を超えるファイル・UTF-8 でないファイルは、中身を引用しないエラーにする。
 `.pm` 自体のリンクはユーザーの選択なので従う。`~/.pm` の registry と同梱のテンプレートは対象外。
 
+`memory.db` と下書きの DB（`drafts.db` / `x_drafts.db`）は `safe_sqlite.connect_store` だけで開く。
+リンクを拒むほか、何かを書く前に `sqlite_master` の文を pmlens 自身の DDL（`StoreSchema`）と照合し、
+一致しないトリガー・仮想テーブル、すべてのビュー、pmlens の表の生成列、定義の違う `x_drafts` が
+あれば拒む。ユーザーが
+足した普通の表と索引は許す。トリガーか FTS の定義を変える時は、以前の版が作った DB を拒まないよう、
+古い文も許可リストに残す（tests/test_store_schema.py が v0.3.3〜v0.18.1 の文を固定している）。
+
 #### project.yaml
 
 ```yaml

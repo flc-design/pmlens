@@ -744,7 +744,7 @@ def run_prompt_pack(
     try:
         if mem_db.exists() and _has_pm_server_schema(mem_db):
             store = MemoryStore(mem_db, readonly=True)
-    except LedgerWriteRefused as exc:  # a refused store (a symlink in .pm): no cautions
+    except LedgerWriteRefused as exc:  # a store pmlens refuses to open: no cautions
         warnings.append(f"memory_store_refused: {exc}; the pack has no memory cautions")
     if store is not None:
         try:

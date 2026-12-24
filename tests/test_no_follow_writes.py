@@ -422,7 +422,7 @@ class TestSqliteStores:
         )
 
         with pytest.raises(FileRefusedError, match="changed while it was being opened"):
-            safe_sqlite.connect_store(pm / "memory.db")
+            safe_sqlite.connect_store(pm / "memory.db", schema=safe_sqlite.StoreSchema())
         assert other.read_bytes() == before
 
     def test_regular_stores_and_a_symlinked_pm_still_work(self, tmp_path):
