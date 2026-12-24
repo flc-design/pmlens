@@ -8,6 +8,8 @@ import tomllib
 from pathlib import Path
 from typing import NamedTuple
 
+from .models import strip_url_credentials
+
 # Hard cap when reading .git/config as text (defensive against a
 # pathologically large or crafted file). 1 MiB is far beyond any real
 # git config.
@@ -61,6 +63,9 @@ def _read_git_remote_origin_url(project_path: Path) -> str | None:
     Parsing the file as plain text cannot execute code: the worst case is
     returning ``None``.
 
+    Credentials in the URL (``https://user:token@host/…``) are left out: the
+    result is saved in ``project.yaml`` and returned by ``pm_init``.
+
     Returns ``None`` when the URL cannot be determined safely: no repo, a
     ``.git`` *file* (worktree/submodule pointer — not followed, to avoid an
     attacker-influenced ``gitdir:`` redirect), an unreadable/oversized
@@ -94,7 +99,7 @@ def _read_git_remote_origin_url(project_path: Path) -> str | None:
                 url = value.strip()
                 if len(url) >= 2 and url[0] == '"' and url[-1] == '"':
                     url = url[1:-1]
-                return url or None
+                return strip_url_credentials(url) or None
     return None
 
 

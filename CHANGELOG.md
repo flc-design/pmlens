@@ -40,6 +40,12 @@
   seven days before the update, so fastmcp 4.2.7, filelock 4.3.3, pip 26.3.1
   and ruff 0.17.7 are not taken yet. The declared ranges in `pyproject.toml`
   are unchanged.
+- **Credentials in the git remote URL are not copied**: `pm_init` leaves them
+  out of `project.yaml` and of its response, and a `repository` saved with
+  credentials by an earlier version is shown without them. The file itself is
+  not changed: `pm_init` and `pm_status` return the warning
+  `repository_credentials_in_project_yaml` until you remove them by hand.
+  Revoke them if the file was committed or shared.
 
 ## [0.18.1] - 2026-11-11
 

@@ -83,6 +83,7 @@ from .models import (
     WorkflowNotFoundError,
     WorkflowStep,
     WorkflowTemplate,
+    strip_url_credentials,
 )
 from .utils import (
     FileRefusedError,
@@ -567,6 +568,16 @@ def load_project(pm_path: Path) -> Project:
     if data is None:
         return Project(name=pm_path.parent.name)
     return build_record(Project, data, "project.yaml")
+
+
+def saved_repository_has_credentials(pm_path: Path) -> bool:
+    """Whether ``repository`` in project.yaml itself still holds credentials.
+
+    :class:`Project` leaves them out of what it loads, so only the file shows it.
+    """
+    data = _load_yaml(pm_path / "project.yaml", root=pm_path)
+    url = data.get("repository") if isinstance(data, dict) else None
+    return isinstance(url, str) and strip_url_credentials(url) != url
 
 
 def _save_project(pm_path: Path, project: Project) -> None:

@@ -109,6 +109,7 @@ from .storage import (
     record_lineage_explanation,
     record_lineage_feedback,
     register_project,
+    saved_repository_has_credentials,
     unknown_decision_statuses,
     update_knowledge,
     update_task,
@@ -1056,6 +1057,9 @@ def pm_init(
     linked = _pm_symlink_warning(pm_path)
     if linked is not None:
         warnings.append(linked)
+    credentials = _repository_credentials_warning(pm_path)
+    if credentials is not None:
+        warnings.append(credentials)
     warnings.extend(posture_warnings)
     # What the file says now (unreadable, unknown value, …), once per code.
     reported = {w["code"] for w in warnings}
@@ -1268,6 +1272,25 @@ def _pm_symlink_warning(pm_path: Path) -> dict | None:
     )
 
 
+def _repository_credentials_warning(pm_path: Path) -> dict | None:
+    """A warning when project.yaml itself still holds credentials, or None."""
+    if not saved_repository_has_credentials(pm_path):
+        return None
+    return _build_warning(
+        level="warning",
+        code="repository_credentials_in_project_yaml",
+        message=(
+            "The repository URL in .pm/project.yaml contains credentials (saved by an earlier "
+            "version of pmlens, or by hand). Tool responses leave them out, but the file still "
+            "has them."
+        ),
+        remediation=(
+            "Remove the user name and password from the URL in .pm/project.yaml by hand. If the "
+            "file was committed or shared, revoke them as well."
+        ),
+    )
+
+
 @_tool()
 def pm_status(project_path: str | None = None) -> dict:
     """Get current project status.
@@ -1461,6 +1484,9 @@ def pm_status(project_path: str | None = None) -> dict:
     # section (or one newer than this server, or two files at different
     # versions) must be visible here or it stays unnoticed indefinitely.
     status_warnings.extend(rules_version_warnings(root))
+    credentials = _repository_credentials_warning(pm_path)
+    if credentials is not None:
+        status_warnings.append(credentials)
     diagnostics["server_template_version"] = TEMPLATE_VERSION
 
     # ADR-053: Claude Code also loads every ANCESTOR CLAUDE.md, so a PM Lens

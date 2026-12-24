@@ -771,7 +771,9 @@ def pm_init(project_path: str | None = None, project_name: str | None = None,
     .pm/ ディレクトリを作成し、グローバルレジストリに自動登録する。
     project_path 省略時はカレントディレクトリ。
     project_name 省略時はディレクトリ名 or package.json/pyproject.toml から推定。
-    git リポジトリURLやREADMEからの情報も自動収集する。
+    git リポジトリURLやREADMEからの情報も自動収集する。リポジトリURLの認証情報
+    （https は user:password@ の全体、ssh などはパスワードだけ）は除いて保存する。
+    以前の版が保存した project.yaml の repository も、読む時に除く。
     decision_posture（S2）: bold | cautious。ユーザーが選んだ時だけ渡す。設定するのは
     その呼び出しで project.yaml を作った新しいプロジェクトで、姿勢が unset の時だけ
     （§3.3 の decision_policy.yaml。既存のプロジェクトでは変えず、変更ツールを案内する）。"""

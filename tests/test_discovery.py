@@ -1,7 +1,10 @@
 """Tests for project discovery and info detection."""
 
 import json
+import time
 from pathlib import Path
+
+import pytest
 
 from pmlens.discovery import (
     detect_project_info,
@@ -9,6 +12,9 @@ from pmlens.discovery import (
     read_git_branch,
     scan_projects,
 )
+from pmlens.models import Project, strip_url_credentials
+from pmlens.server import pm_init, pm_status
+from pmlens.storage import load_project
 
 
 class TestDetectProjectInfo:
@@ -374,3 +380,96 @@ class TestScanProjectsDepthCap:
         # discover_projects must stay a thin wrapper over scan_projects.
         self._make_project(tmp_path / "a" / "proj")
         assert discover_projects(tmp_path) == scan_projects(tmp_path).projects
+
+
+# A made-up value in the shape of a token; it must never leave .git/config.
+_TOKEN = "tok-EXAMPLE-0123456789"
+
+
+def _origin(root: Path, url: str) -> None:
+    (root / ".git").mkdir()
+    (root / ".git" / "config").write_text(f'[remote "origin"]\n\turl = {url}\n', encoding="utf-8")
+
+
+class TestRepositoryCredentials:
+    """The origin URL's credentials stay out of project.yaml and responses (PMSERV-273)."""
+
+    @pytest.mark.parametrize(
+        ("url", "expected"),
+        [
+            (f"https://user:{_TOKEN}@example.com/a/b.git", "https://example.com/a/b.git"),
+            (f"https://{_TOKEN}@example.com/a/b.git", "https://example.com/a/b.git"),
+            (f"HTTPS://user:{_TOKEN}@example.com:8443/a", "HTTPS://example.com:8443/a"),
+            (f"https://user:x@{_TOKEN}@example.com/a", "https://example.com/a"),
+            (f"https://user:{_TOKEN}@example.com", "https://example.com"),
+            (f'"https://user:{_TOKEN}@example.com/a"', "https://example.com/a"),
+            (f"ssh://git:{_TOKEN}@example.com/a", "ssh://git@example.com/a"),
+            (f"hg::https://user:{_TOKEN}@example.com/a", "hg::https://example.com/a"),
+            (
+                f"https://proxy.example/https://user:{_TOKEN}@example.com/a",
+                "https://proxy.example/https://example.com/a",
+            ),
+        ],
+    )
+    def test_pm_init_neither_stores_nor_returns_them(self, tmp_path, url, expected):
+        _origin(tmp_path, url)
+
+        result = pm_init(project_path=str(tmp_path))
+
+        assert result["project"]["repository"] == expected
+        assert _TOKEN not in json.dumps(result)
+        assert _TOKEN not in (tmp_path / ".pm" / "project.yaml").read_text(encoding="utf-8")
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "https://example.com/a/b.git",
+            "https://example.com:8443/a@v1/b?ref=x@y#z@w",
+            "git@example.com:a/b.git",
+            "host:a/b@v1.git",
+            "ssh://git@example.com:2222/a/b.git",
+            "git://example.com/a",
+            "/srv/git/a@b.git",
+            "file:///srv/git/a@b.git",
+            "../sibling",
+            "",
+        ],
+    )
+    def test_a_url_without_credentials_is_unchanged(self, url):
+        assert strip_url_credentials(url) == url
+
+    def test_ones_already_saved_are_not_returned_and_are_reported(self, tmp_path):
+        pm_init(project_path=str(tmp_path))
+        project_yaml = tmp_path / ".pm" / "project.yaml"
+        project_yaml.write_text(
+            f"name: demo\nrepository: https://user:{_TOKEN}@example.com/a\n", encoding="utf-8"
+        )
+
+        again = pm_init(project_path=str(tmp_path))
+        status = pm_status(project_path=str(tmp_path))
+
+        assert again["project"]["repository"] == "https://example.com/a"
+        assert _TOKEN not in json.dumps([again, status])
+        assert load_project(tmp_path / ".pm").repository == "https://example.com/a"
+        for result in (again, status):
+            codes = [w["code"] for w in result["warnings"]]
+            assert codes.count("repository_credentials_in_project_yaml") == 1
+
+    def test_a_url_without_credentials_is_not_reported(self, tmp_path):
+        _origin(tmp_path, f"https://user:{_TOKEN}@example.com/a")
+        for result in (
+            pm_init(project_path=str(tmp_path)),
+            pm_status(project_path=str(tmp_path)),
+        ):
+            codes = [w["code"] for w in result.get("warnings", [])]
+            assert "repository_credentials_in_project_yaml" not in codes
+
+    def test_a_project_without_a_repository_still_loads(self):
+        assert Project(name="demo").repository is None
+
+    @pytest.mark.parametrize("unit", ["a", "a:", "://", "://a", "@", "https://a:b"])
+    def test_a_long_value_takes_linear_time(self, unit):
+        text = unit * (400_000 // len(unit))
+        start = time.process_time()
+        strip_url_credentials(text)
+        assert time.process_time() - start < 2
