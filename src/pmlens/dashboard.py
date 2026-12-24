@@ -10,6 +10,7 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 from .ledger_errors import LedgerReadError
 from .models import TaskStatus, WorkflowStatus, WorkflowStepStatus
 from .storage import (
+    has_project_file,
     load_decisions,
     load_knowledge,
     load_project,
@@ -197,8 +198,8 @@ def render_portfolio_dashboard(format: str = "html") -> str:
     projects_data = []
 
     for entry in registry.projects:
-        pm_path = Path(entry.path).resolve() / ".pm"
-        if not (pm_path / "project.yaml").exists():
+        pm_path = Path(entry.path) / ".pm"
+        if not has_project_file(pm_path):
             continue
 
         try:

@@ -94,6 +94,7 @@ from .storage import (
     change_decision_posture,
     ensure_pm_gitignore,
     get_builtin_templates_dir_status,
+    has_project_file,
     init_pm_directory,
     list_workflow_templates,
     load_decisions,
@@ -5916,7 +5917,7 @@ def pm_cleanup() -> dict:
         registry = load_registry()
         for entry in registry.projects:
             pm_path = Path(entry.path) / ".pm"
-            if pm_path.is_dir() and (pm_path / "project.yaml").exists():
+            if has_project_file(pm_path):
                 valid.append(entry)
             else:
                 invalid.append({"path": entry.path, "name": entry.name})
@@ -6543,7 +6544,7 @@ def pm_list() -> list:
             "registered": entry.registered.isoformat(),
         }
 
-        if (pm_path / "project.yaml").exists():
+        if has_project_file(pm_path):
             try:
                 project = load_project(pm_path)
                 tasks = load_tasks(pm_path)
