@@ -47,7 +47,7 @@ Track tasks, visualize progress, record decisions — through natural language i
 - **Zero configuration** — `pip install` + `pmlens install`, then just say "PM初期化して"
 - **Multi-project** — manage all your projects from a global registry with cross-project dashboards
 - **Git-friendly** — plain YAML files in `.pm/` directory, trackable with `git diff`; `pm_init` writes a `.pm/.gitignore` that keeps the SQLite databases there (memories, and drafts before redaction) out of git
-- **Non-invasive** — adds only a `.pm/` directory to your project. `rm -rf .pm/` to remove completely
+- **Non-invasive** — adds a `.pm/` directory and a marked PM Lens section in `CLAUDE.md` / `AGENTS.md`, with a `.bak` copy of the file before each change; your code is not touched. To remove pmlens from a project, delete these
 
 ---
 
@@ -993,7 +993,20 @@ ruff format src/        # Format
 3. **Git-friendly** — plain text YAML, trackable with `git diff`
 4. **Human-readable** — safe to hand-edit, won't break
 5. **AI-native** — formats that Claude Code can naturally read and write
-6. **Non-invasive** — only adds `.pm/`, never modifies your project
+6. **Non-invasive** — adds `.pm/`, a marked section in `CLAUDE.md` / `AGENTS.md` and a `.bak` copy of that file before each change; never touches your code
+
+---
+
+## Support and contributing
+
+FLC design Co., Ltd. maintains pmlens on a best-effort basis.
+
+- **Supported version**: the latest release on PyPI. Every fix, security fixes included, goes into a new release; older versions do not get backports.
+- **Platforms**: CI runs on Linux with Python 3.11 to 3.14, and we use pmlens on macOS in our own work. Windows is not tested.
+- **Bug reports**: [GitHub Issues](https://github.com/flc-design/pmlens/issues), in English or Japanese. We do not promise a response time.
+- **Vulnerabilities**: report them privately, not in an issue. See [SECURITY.md](https://github.com/flc-design/pmlens/blob/main/SECURITY.md).
+- **Pull requests**: bug fixes are welcome. For a new feature or a larger change, open an issue before you write code. See [CONTRIBUTING.md](https://github.com/flc-design/pmlens/blob/main/CONTRIBUTING.md).
+- **What stays free**: every feature that one person can use in pmlens today stays free and open source. We may change or retire a feature, but we will not move one into a paid product. The promise covers existing features, not ones added later, and it does not say how long we will maintain the project.
 
 ---
 

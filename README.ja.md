@@ -47,7 +47,7 @@
 - **ゼロ設定** — `pip install` + `pmlens install` で完了。あとは「PM初期化して」と言うだけ
 - **マルチプロジェクト** — グローバルレジストリで全プロジェクトを横断管理
 - **Git フレンドリー** — `.pm/` ディレクトリにプレーン YAML で保存、`git diff` で追跡可能。`pm_init` が `.pm/.gitignore` を書き、そこにある SQLite データベース（記憶と、redact 前の下書き）は git に入らない
-- **非侵入的** — プロジェクトに `.pm/` を追加するだけ。`rm -rf .pm/` で完全除去
+- **非侵入的** — プロジェクトに加えるのは、`.pm/`、`CLAUDE.md` / `AGENTS.md` の印を付けた PM Lens 節、変更前のファイルの控え（`.bak`）。コードは変更しない。取り除く時は、これらを消す
 
 ---
 
@@ -953,7 +953,20 @@ ruff format src/        # フォーマット
 3. **Git-friendly** — プレーンテキスト YAML、`git diff` で追跡可能
 4. **Human-readable** — 手動編集しても壊れない
 5. **AI-native** — Claude Code が自然に読み書きできるフォーマット
-6. **Non-invasive** — `.pm/` を追加するだけ。プロジェクト構造を変更しない
+6. **Non-invasive** — `.pm/`、`CLAUDE.md` / `AGENTS.md` の印を付けた節、変更前のファイルの控え（`.bak`）を加える。コードは変更しない
+
+---
+
+## サポートと貢献
+
+pmlens は FLC design Co., Ltd. が、できる範囲で保守しています。
+
+- **サポートする版**: PyPI の最新リリースだけです。セキュリティ修正を含むすべての修正は新しいリリースに入れ、古い版には戻しません。
+- **動作環境**: CI は Linux と Python 3.11〜3.14 で実行し、macOS では私たち自身が仕事で使っています。Windows では試験していません。
+- **不具合の報告**: [GitHub Issues](https://github.com/flc-design/pmlens/issues) へ。日本語でも英語でも構いません。返信までの期間は約束していません。
+- **脆弱性の報告**: Issue には書かず、非公開で報告してください。手順は [SECURITY.md](https://github.com/flc-design/pmlens/blob/main/SECURITY.md) にあります。
+- **プルリクエスト**: 不具合の修正を歓迎します。新機能や大きな変更は、コードを書く前に Issue で相談してください。詳しくは [CONTRIBUTING.md](https://github.com/flc-design/pmlens/blob/main/CONTRIBUTING.md) にあります。
+- **無償のまま残すもの**: いま 1 人で使える機能は、すべて無償のオープンソースのまま提供します。機能を変えたり廃止したりすることはありますが、有償の製品へ移すことはありません。対象は既存の機能だけです。今後追加する機能と、保守を続ける期間は約束に含みません。
 
 ---
 
