@@ -73,6 +73,13 @@
   connections also run with `trusted_schema` off and, on Python 3.12 or later,
   in SQLite's defensive mode. Rows already in a database that came with a
   repository are still shown, so treat them like any other text from it.
+- **A draft's hashtags are redacted too**: `pm_redact_draft` scrubbed the hook
+  and the body but not the hashtags, and `pm_drafts_pending` showed those as
+  given. They now go through the same patterns and the `allow` / `deny` lists,
+  count in the report, and replace the text the draft was staged with. The
+  queue shows hashtags only once they are scrubbed: for a draft that is not
+  redacted yet, or that v0.18.1 or earlier redacted, it returns
+  `hashtags: null` with `hashtags_withheld: true`.
 
 ## [0.18.1] - 2026-11-11
 

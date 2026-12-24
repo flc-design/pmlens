@@ -16,9 +16,10 @@ matter:
   that tie a draft back to its ``.pm`` source (so a draft is always
   reconstructible from the SSoT and can never silently rewrite its origin).
 * **The review queue exposes ONLY redacted fields** — :meth:`pending` never
-  returns ``raw_content`` or the un-redacted ``hook``/``body_json`` (PMSERV-113
-  cross-check must-fix #1). The human copy-pastes from the queue, so the queue
-  must never carry the unscrubbed concentrate.
+  returns ``raw_content``, the un-redacted ``hook``/``body_json`` (PMSERV-113
+  cross-check must-fix #1) or hashtags that were not scrubbed. The human
+  copy-pastes from the queue, so the queue must never carry the unscrubbed
+  concentrate.
 
 Cloned from :class:`pmlens.outbox.DesktopOutboxStore`, but with a
 **db_path-keyed factory** (mirroring ``server._memory_stores``) instead of the
@@ -28,7 +29,9 @@ projects' stores (cross-check must-fix #2).
 
 from __future__ import annotations
 
+import json
 import sqlite3
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Literal
 
@@ -55,7 +58,9 @@ _VALID_KINDS: frozenset[str] = frozenset({"single", "thread"})
 # Columns safe to expose in the review queue / any postable surface. Note the
 # DELIBERATE omissions: ``raw_content`` (the unscrubbed concentrate) and the
 # pre-redaction ``hook``/``body_json``. Listing columns explicitly — rather
-# than ``SELECT *`` — is what structurally enforces must-fix #1.
+# than ``SELECT *`` — is what structurally enforces must-fix #1. ``hashtags``
+# has no redacted twin (the table's definition is fixed), so a row read with
+# these columns goes through ``_review_rows``.
 _SAFE_COLUMNS: tuple[str, ...] = (
     "id",
     "workflow_id",
@@ -74,6 +79,32 @@ _SAFE_COLUMNS: tuple[str, ...] = (
     "posted_at",
 )
 _SAFE_SELECT: str = ", ".join(_SAFE_COLUMNS)
+
+
+def _hashtags_scrubbed(redaction_report: str | None) -> bool:
+    """Whether the redaction that wrote this report covered the hashtags."""
+    try:
+        report = json.loads(redaction_report or "")
+    except (ValueError, RecursionError):
+        return False
+    return isinstance(report, dict) and report.get("hashtags_scrubbed") is True
+
+
+def _review_rows(rows: Iterable[sqlite3.Row]) -> list[dict]:
+    """The rows as a review surface may show them.
+
+    Hashtags are staged as given and overwritten by :meth:`DraftStore.set_redacted`.
+    A draft that is not redacted yet, was rejected before it was, or was
+    redacted by v0.18.1 or earlier still holds them as given: they are replaced
+    with None and the row says so with ``hashtags_withheld``.
+    """
+    items = [dict(row) for row in rows]
+    for item in items:
+        if item["hashtags"] and not _hashtags_scrubbed(item["redaction_report"]):
+            item["hashtags"] = None
+            item["hashtags_withheld"] = True
+    return items
+
 
 # Statuses that count as "still in the review pipeline" — used for the pending
 # diagnostic and for source-refs dedupe (a rejected draft does not block a
@@ -323,8 +354,13 @@ class DraftStore:
         redacted_body_json: str,
         redaction_report: str,
         flagged: bool,
+        redacted_hashtags: str | None = None,
     ) -> bool:
         """Transition draft → redacted, writing the scrubbed fields.
+
+        ``redacted_hashtags`` replaces the hashtags the draft was staged with,
+        so that no unscrubbed copy is left to show; None drops them. The report
+        must say that they were scrubbed, or the queue withholds them.
 
         ``flagged`` reflects whether redaction raised findings the human should
         review: True → redaction_status='auto_flagged', False → 'unreviewed'
@@ -341,11 +377,19 @@ class DraftStore:
                    SET status = 'redacted',
                        redacted_hook = ?,
                        redacted_body_json = ?,
+                       hashtags = ?,
                        redaction_report = ?,
                        redaction_status = ?
                  WHERE id = ? AND status = 'draft'
                 """,
-                (redacted_hook, redacted_body_json, redaction_report, new_redaction_status, id),
+                (
+                    redacted_hook,
+                    redacted_body_json,
+                    redacted_hashtags,
+                    redaction_report,
+                    new_redaction_status,
+                    id,
+                ),
             )
             conn.commit()
             return cur.rowcount > 0
@@ -426,7 +470,8 @@ class DraftStore:
 
         ``raw_content`` and the un-redacted ``hook``/``body_json`` are never in
         the projection, so a caller cannot copy-paste unscrubbed text from the
-        queue. ``filter_status='all'`` lists across every status.
+        queue; hashtags that were not scrubbed are withheld (``_review_rows``).
+        ``filter_status='all'`` lists across every status.
 
         Returns {"items": [...], "total": N, "has_more": bool, "next_offset": int}.
         """
@@ -453,7 +498,7 @@ class DraftStore:
         finally:
             conn.close()
 
-        items = [dict(r) for r in rows]
+        items = _review_rows(rows)
         next_offset = offset + len(items)
         # ``has_more`` must imply the page advanced, or a caller paginating on
         # next_offset spins forever. With limit=0 the query returns zero rows so
@@ -487,7 +532,7 @@ class DraftStore:
             ).fetchall()
         finally:
             conn.close()
-        return [dict(r) for r in rows]
+        return _review_rows(rows)
 
     def recent_live_drafts(self, within_seconds: int) -> list[dict]:
         """Return live (non-rejected) drafts created within the last N seconds.
@@ -513,7 +558,7 @@ class DraftStore:
             ).fetchall()
         finally:
             conn.close()
-        return [dict(r) for r in rows]
+        return _review_rows(rows)
 
     def get_pending_count(self) -> int:
         """Count drafts still awaiting review (status in draft/redacted).

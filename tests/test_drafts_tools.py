@@ -12,6 +12,7 @@ row 5).
 from __future__ import annotations
 
 import json
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -21,6 +22,7 @@ import pmlens.server as srv
 from pmlens import lineage
 from pmlens.draft_store import DraftStore
 from pmlens.models import Decision
+from pmlens.redaction import redact
 
 # Assembled at runtime so the literal never appears in source (GitHub secret
 # scanning flags secret-shaped literals; this is FAKE test data).
@@ -323,6 +325,94 @@ def test_pm_drafts_pending_never_leaks_raw_content(tmp_path: Path) -> None:
     assert "/Users/flc001" not in json.dumps(page)
     # redacted field IS present and scrubbed.
     assert "<REDACTED:secret>" in item["redacted_hook"]
+
+
+def _stage_with_hashtags(proj: Path) -> int:
+    (proj / ".pm" / "redaction.yaml").write_text("deny:\n  - acmecorp\n", encoding="utf-8")
+    saved = srv.pm_draft_content(
+        signal_type="lesson",
+        source_refs=["memory:190"],
+        raw_content="raw",
+        hook="hook",
+        body=["body"],
+        hashtags=["buildinpublic", "acmecorp", "dev@example.com"],
+        project_path=str(proj),
+    )
+    return saved["draft_id"]
+
+
+def _assert_hashtags_withheld(proj: Path, status: str) -> None:
+    """Neither queue shows the hashtags of the one draft, and both say so."""
+    for review in (srv.pm_drafts_pending, srv.pm_x_drafts_pending):
+        for filter_status in (status, "all"):
+            page = review(filter_status=filter_status, project_path=str(proj))
+            [item] = page["items"]
+            assert item["status"] == status
+            assert item["hashtags"] is None
+            assert item["hashtags_withheld"] is True
+            assert "acmecorp" not in json.dumps(page)
+            assert "dev@example.com" not in json.dumps(page)
+
+
+def test_hashtags_are_redacted_before_the_queue_shows_them(tmp_path: Path) -> None:
+    """They are posted with the hook and the body, and were shown as given (PMSERV-312)."""
+    proj = _make_project(tmp_path)
+    rid = _stage_with_hashtags(proj)
+    _assert_hashtags_withheld(proj, "draft")
+
+    res = srv.pm_redact_draft(draft_id=rid, project_path=str(proj))
+
+    assert res["flagged"] is True
+    assert res["report"]["by_field"] == {"hashtags": 2}
+    page = srv.pm_drafts_pending(project_path=str(proj))
+    [item] = page["items"]
+    assert item["hashtags"] == "buildinpublic,<REDACTED:custom>,<REDACTED:email>"
+    assert "hashtags_withheld" not in item
+    assert "acmecorp" not in json.dumps([res, page])
+    assert "dev@example.com" not in json.dumps([res, page])
+    # The row keeps no copy of what was scrubbed.
+    assert srv._get_draft_store(str(proj)).get(rid)["hashtags"] == item["hashtags"]
+
+
+def test_hashtags_of_a_draft_rejected_unredacted_are_withheld(tmp_path: Path) -> None:
+    proj = _make_project(tmp_path)
+    rid = _stage_with_hashtags(proj)
+    srv.pm_reject_draft(draft_id=rid, reason="not now", project_path=str(proj))
+    _assert_hashtags_withheld(proj, "rejected")
+
+
+def test_hashtags_redacted_by_an_earlier_version_are_withheld(tmp_path: Path) -> None:
+    """0.18.1 and earlier scrubbed the hook and the body only."""
+    proj = _make_project(tmp_path)
+    rid = _stage_with_hashtags(proj)
+    report = json.dumps(redact("hook", ["body"]).report)
+    conn = sqlite3.connect(proj / ".pm" / "drafts.db")
+    try:
+        conn.execute(
+            "UPDATE x_drafts SET status = 'redacted', redacted_hook = 'hook',"
+            " redacted_body_json = '[\"body\"]', redaction_report = ? WHERE id = ?",
+            (report, rid),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    _assert_hashtags_withheld(proj, "redacted")
+
+
+def test_a_draft_without_hashtags_is_not_marked(tmp_path: Path) -> None:
+    proj = _make_project(tmp_path)
+    rid = srv.pm_draft_content(
+        signal_type="lesson",
+        source_refs=["memory:190"],
+        raw_content="raw",
+        hook="hook",
+        project_path=str(proj),
+    )["draft_id"]
+    for _ in range(2):  # before and after the redaction
+        [item] = srv.pm_drafts_pending(filter_status="all", project_path=str(proj))["items"]
+        assert item["hashtags"] is None
+        assert "hashtags_withheld" not in item
+        srv.pm_redact_draft(draft_id=rid, project_path=str(proj))
 
 
 def test_pm_redact_draft_handles_non_list_body_json(tmp_path: Path) -> None:

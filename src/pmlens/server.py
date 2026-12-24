@@ -4190,9 +4190,9 @@ def pm_draft_x(
 def pm_redact_draft(draft_id: int, project_path: str | None = None) -> dict:
     """Run the Layer-1 deterministic redaction prefilter on a staged draft.
 
-    Scrubs the hook and EACH body segment (PMSERV-115), writes the redacted
-    fields plus a count-only report, and transitions draft -> redacted. Returns
-    the count-only report (never cleartext). After this, run the Layer-2
+    Scrubs the hook, EACH body segment (PMSERV-115) and the hashtags, writes the
+    redacted fields plus a count-only report, and transitions draft -> redacted.
+    Returns the count-only report (never cleartext). After this, run the Layer-2
     semantic pass (/secret-scan + /privacy-check) on the redacted fields, then
     have the human review via pm_drafts_pending and publish manually.
 
@@ -4244,6 +4244,7 @@ def pm_redact_draft(draft_id: int, project_path: str | None = None) -> dict:
     result = redact(
         row["hook"] or "",
         body_segments,
+        hashtags=row["hashtags"],
         allow=config["allow"],
         deny=config["deny"],
         scrub_internal_ids=config["scrub_internal_ids"],
@@ -4255,6 +4256,7 @@ def pm_redact_draft(draft_id: int, project_path: str | None = None) -> dict:
         redacted_body_json=json.dumps(result.redacted_segments, ensure_ascii=False),
         redaction_report=json.dumps(result.report, ensure_ascii=False),
         flagged=result.flagged,
+        redacted_hashtags=result.redacted_hashtags,
     )
     if not ok:
         return {
@@ -4326,6 +4328,10 @@ def pm_drafts_pending(
     unscrubbed concentrate. Default lists status='redacted' (ready for human
     review); use 'all' to also see draft/rejected/posted rows. Posting happens
     manually, outside the system — pm-server never publishes.
+
+    hashtags_withheld: true marks a draft whose hashtags are not shown because they
+    were never scrubbed: pm_redact_draft has not run, or v0.18.1 or earlier ran it
+    (the human then writes the hashtags by hand when posting).
 
     filter_status: draft | redacted | rejected | posted | all
     """

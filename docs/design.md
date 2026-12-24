@@ -224,6 +224,11 @@ def resolve_project_path(project_path: str | None = None) -> Path:
 足した普通の表と索引は許す。トリガーか FTS の定義を変える時は、以前の版が作った DB を拒まないよう、
 古い文も許可リストに残す（tests/test_store_schema.py が v0.3.3〜v0.18.1 の文を固定している）。
 
+下書きのうち投稿に使う欄は hook・body・hashtags で、`pm_redact_draft` がすべて redact する。hashtags には
+`redacted_*` の列が無い（`x_drafts` の定義は変えられない）ので、redact した値で上書きし、report に
+`hashtags_scrubbed: true` を残す。確認待ちの一覧は、この印のある行だけ hashtags を返す。無い行（redact の前、
+redact せずに却下、v0.18.1 以前の redact）では null にし、`hashtags_withheld: true` を付ける。
+
 #### project.yaml
 
 ```yaml

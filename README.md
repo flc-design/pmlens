@@ -565,7 +565,7 @@ Deterministic redaction is the one safety layer, and raw content never leaves th
 | Tool | Description |
 |---|---|
 | `pm_draft_content` | Stage a draft from a `.pm` signal — raw content stays internal (PMSERV-113) |
-| `pm_redact_draft` | Layer-1 deterministic redaction prefilter — scrubs hook + each body segment, count-only report |
+| `pm_redact_draft` | Layer-1 deterministic redaction prefilter — scrubs hook, each body segment + hashtags, count-only report |
 | `pm_drafts_pending` | Review queue for staged drafts — exposes ONLY redacted / safe fields |
 | `pm_reject_draft` | Discard a staged draft with a mandatory, auditable reason |
 

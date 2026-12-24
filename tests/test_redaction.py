@@ -636,3 +636,42 @@ def test_an_allowed_match_is_compared_without_its_lead() -> None:
     text = f"token abc{_FAKE['jwt']} end"
     assert redact(text, [], allow=[_FAKE["jwt"]]).redacted_hook == text
     assert redact(text, []).redacted_hook == "token abc<REDACTED:secret> end"
+
+
+# ─── hashtags ────────────────────────────────────────
+
+
+def test_hashtags_are_scrubbed_and_counted_like_the_other_fields() -> None:
+    res = redact(
+        "hook",
+        ["body"],
+        hashtags="python,acmecorp,dev@example.com",
+        deny=["acmecorp"],
+    )
+    assert res.redacted_hashtags == "python,<REDACTED:custom>,<REDACTED:email>"
+    assert res.flagged is True
+    assert res.report["total"] == 2
+    assert res.report["by_field"] == {"hashtags": 2}
+    assert res.report["by_category"] == {"email": 1, "custom": 1}
+    assert res.report["hashtags_scrubbed"] is True
+    assert "acmecorp" not in str(res.report)
+
+
+def test_hashtags_follow_the_allow_list_and_the_internal_id_setting() -> None:
+    tags = "dev@example.com,PMSERV-121"
+    kept = redact("", [], hashtags=tags, allow=["dev@example.com"])
+    assert (kept.redacted_hashtags, kept.flagged) == (tags, False)
+    scrubbed = redact("", [], hashtags=tags, scrub_internal_ids=True)
+    assert scrubbed.redacted_hashtags == "<REDACTED:email>,<ID>"
+
+
+def test_a_draft_without_hashtags_has_the_report_it_always_had() -> None:
+    res = redact("hook", ["body"])
+    assert res.redacted_hashtags is None
+    assert set(res.report) == {
+        "catalog_version",
+        "total",
+        "high_severity_total",
+        "by_category",
+        "by_field",
+    }
